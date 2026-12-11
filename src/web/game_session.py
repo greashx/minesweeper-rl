@@ -5,11 +5,12 @@ from __future__ import annotations
 import copy
 from dataclasses import dataclass
 from pathlib import Path
+import threading
 from typing import Any, Protocol
 
 import numpy as np
 
-from src.env.minesweeper_env import MinesweeperEnv
+from src.env.minesweeper_env import MinesweeperEnv, encode_board
 from src.env.solvers import MinesweeperSolver, RandomValidSolver, SinglePointSolver
 
 DEFAULT_CHECKPOINTS_DIR = Path(__file__).resolve().parent.parent.parent / "checkpoints"
@@ -57,13 +58,146 @@ class SolverEvaluator:
         return self._solver.select_action(board, action_mask, rng=rng)
 
 
-def load_checkpoint_evaluator(checkpoint_path: Path) -> ModelEvaluator:
-    """Phase 4 hook for loading a PyTorch .pt checkpoint on CPU under no_grad."""
-    if not checkpoint_path.is_file():
+class CheckpointEvaluator:
+    """CPU ``MinesweeperFCN`` inference evaluator with single-board pass caching."""
+
+    def __init__(
+        self,
+        name: str,
+        model: Any,
+        checkpoint_path: Path,
+        mtime_ns: int,
+        file_size: int,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        self.name = name
+        self._model = model
+        self.checkpoint_path = checkpoint_path
+        self.mtime_ns = int(mtime_ns)
+        self.file_size = int(file_size)
+        self.metadata = dict(metadata) if metadata is not None else {}
+        self._last_board_key: tuple[tuple[int, int], bytes] | None = None
+        self._last_q_2d: np.ndarray | None = None
+
+    def _predict_q_2d(self, board: np.ndarray) -> np.ndarray:
+        """Run a CPU ``torch.no_grad()`` forward pass, reusing the last board result."""
+        board_arr = np.ascontiguousarray(board, dtype=np.int8)
+        rows, cols = board_arr.shape
+        cache_key = ((int(rows), int(cols)), board_arr.tobytes())
+        if self._last_board_key == cache_key and self._last_q_2d is not None:
+            return self._last_q_2d
+
+        import torch
+
+        obs = encode_board(board_arr)
+        obs_t = torch.from_numpy(obs).unsqueeze(0)
+        with torch.no_grad():
+            q_flat = self._model(obs_t).squeeze(0).cpu().numpy()
+        q_2d = np.asarray(q_flat, dtype=np.float32).reshape(rows, cols)
+        self._last_board_key = cache_key
+        self._last_q_2d = q_2d
+        return q_2d
+
+    def score_actions(
+        self, board: np.ndarray, action_mask: np.ndarray
+    ) -> np.ndarray:
+        q_2d = self._predict_q_2d(board)
+        rows, cols = q_2d.shape
+        mask_2d = np.asarray(action_mask, dtype=np.bool_).reshape(rows, cols)
+        scores = np.full((rows, cols), None, dtype=object)
+        for r in range(rows):
+            for c in range(cols):
+                if mask_2d[r, c]:
+                    scores[r, c] = float(q_2d[r, c])
+        return scores
+
+    def select_action(
+        self,
+        board: np.ndarray,
+        action_mask: np.ndarray,
+        rng: np.random.Generator | None = None,
+    ) -> int:
+        del rng
+        mask_flat = np.asarray(action_mask, dtype=np.bool_).reshape(-1)
+        if not np.any(mask_flat):
+            raise ValueError("action_mask contains no valid actions")
+        q_flat = self._predict_q_2d(board).reshape(-1)
+        masked_q = np.where(mask_flat, q_flat, -np.inf)
+        return int(np.argmax(masked_q))
+
+
+_CHECKPOINT_CACHE_LOCK = threading.Lock()
+_CHECKPOINT_CACHE: dict[Path, tuple[int, int, CheckpointEvaluator]] = {}
+
+
+def clear_checkpoint_cache() -> None:
+    """Clear the cached CPU checkpoint evaluators."""
+    with _CHECKPOINT_CACHE_LOCK:
+        _CHECKPOINT_CACHE.clear()
+
+
+def load_checkpoint_evaluator(
+    checkpoint_path: Path, display_name: str | None = None
+) -> CheckpointEvaluator:
+    """Load a PyTorch ``.pt`` checkpoint on CPU under ``no_grad`` with mtime/size caching."""
+    raw_path = Path(checkpoint_path)
+    if not raw_path.is_file():
         raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
-    raise NotImplementedError(
-        "PyTorch .pt checkpoint loading is implemented in Phase 4."
+
+    resolved = raw_path.resolve()
+    stat = resolved.stat()
+    mtime_ns = int(stat.st_mtime_ns)
+    file_size = int(stat.st_size)
+
+    with _CHECKPOINT_CACHE_LOCK:
+        cached = _CHECKPOINT_CACHE.get(resolved)
+        if cached is not None and cached[0] == mtime_ns and cached[1] == file_size:
+            return cached[2]
+
+    import torch
+    from src.agent.network import MinesweeperFCN
+
+    try:
+        checkpoint = torch.load(resolved, map_location="cpu", weights_only=False)
+    except Exception as exc:
+        raise ValueError(f"Invalid checkpoint file '{checkpoint_path}': {exc}") from exc
+
+    if not isinstance(checkpoint, dict) or "model_state_dict" not in checkpoint:
+        raise ValueError(
+            f"Invalid checkpoint file '{checkpoint_path}': missing 'model_state_dict'"
+        )
+
+    cfg = checkpoint.get("config") or {}
+    try:
+        in_channels = int(cfg.get("in_channels", 11))
+        hidden_channels = int(cfg.get("hidden_channels", 128))
+        num_layers = int(cfg.get("num_layers", 5))
+        model = MinesweeperFCN(
+            in_channels=in_channels,
+            hidden_channels=hidden_channels,
+            num_layers=num_layers,
+        )
+        model.load_state_dict(checkpoint["model_state_dict"])
+    except Exception as exc:
+        raise ValueError(
+            f"Failed to load model weights from '{checkpoint_path}': {exc}"
+        ) from exc
+
+    model.eval()
+    for param in model.parameters():
+        param.requires_grad_(False)
+
+    evaluator = CheckpointEvaluator(
+        name=display_name or raw_path.name,
+        model=model,
+        checkpoint_path=resolved,
+        mtime_ns=mtime_ns,
+        file_size=file_size,
+        metadata=checkpoint.get("metadata"),
     )
+    with _CHECKPOINT_CACHE_LOCK:
+        _CHECKPOINT_CACHE[resolved] = (mtime_ns, file_size, evaluator)
+    return evaluator
 
 
 def _resolve_checkpoint_path(model_name: str, checkpoints_dir: Path) -> Path:
@@ -90,7 +224,7 @@ def load_evaluator(
     if model_name.endswith(".pt"):
         ckpt_dir = checkpoints_dir if checkpoints_dir is not None else DEFAULT_CHECKPOINTS_DIR
         resolved = _resolve_checkpoint_path(model_name, ckpt_dir)
-        return load_checkpoint_evaluator(resolved)
+        return load_checkpoint_evaluator(resolved, display_name=model_name)
     raise ValueError(f"Unknown model: {model_name!r}")
 
 
@@ -221,6 +355,17 @@ class GameSession:
         self._last_action = copy.deepcopy(snap.last_action)
         self._fatal_action = copy.deepcopy(snap.fatal_action)
 
+    def _refresh_evaluator_if_needed(self) -> None:
+        if isinstance(self.evaluator, CheckpointEvaluator) and self.evaluator.checkpoint_path.is_file():
+            stat = self.evaluator.checkpoint_path.stat()
+            if (int(stat.st_mtime_ns), int(stat.st_size)) != (
+                self.evaluator.mtime_ns,
+                self.evaluator.file_size,
+            ):
+                self.evaluator = load_checkpoint_evaluator(
+                    self.evaluator.checkpoint_path, display_name=self.model_name
+                )
+
     def _score_board(self, env: MinesweeperEnv) -> np.ndarray:
         action_mask_flat = (env.board == -1).reshape(-1).astype(np.int8)
         return self.evaluator.score_actions(env.board, action_mask_flat)
@@ -231,6 +376,7 @@ class GameSession:
         if not (0.0 <= eps <= 1.0):
             raise ValueError(f"epsilon must be in [0.0, 1.0], got {epsilon}")
 
+        self._refresh_evaluator_if_needed()
         if self.env.status != "playing":
             return self.get_state_payload()
 
@@ -273,6 +419,7 @@ class GameSession:
                 f"Coordinates ({r}, {c}) out of bounds for {self.env.rows}x{self.env.cols} board"
             )
 
+        self._refresh_evaluator_if_needed()
         if self.env.status != "playing" or self.env.board[r, c] != -1:
             return self.get_state_payload()
 
@@ -306,6 +453,7 @@ class GameSession:
         if max_ep < 1:
             raise ValueError(f"max_episodes must be >= 1, got {max_episodes}")
 
+        self._refresh_evaluator_if_needed()
         rows, cols, num_mines = self.env.rows, self.env.cols, self.env.num_mines
         max_steps = rows * cols + 5
 

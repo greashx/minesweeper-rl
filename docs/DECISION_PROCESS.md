@@ -76,6 +76,18 @@
 - **Rationale:** Short runs such as the 200-episode `6×6` smoke test (`eval_every: 500`, `min_buffer_size: 1000`) would otherwise finish with zero CSV rows, zero `best_6x6.pt` saves, or undefined loss/Q averages. Saving `ReduceLROnPlateau` state in `metadata` keeps `best` / `patience` tracking intact across `--resume` without breaking Phase 2's checkpoint schema (`DDQNAgent.save_checkpoint`). Directory CLI overrides let Colab write directly to `/content/drive/MyDrive/minesweeper_rl/` without mutating tracked YAML files, and avoiding `pip install torch` in Colab preserves its preinstalled CUDA PyTorch runtime.
 - **Alternatives Considered:** Lowering `eval_every` or `min_buffer_size` in `configs/board_6x6.yaml` (rejected: preserves full GPU-scale config defaults per ADR-002); modifying `DDQNAgent.save_checkpoint` schema with a new top-level key (rejected: storing `scheduler_state_dict` in `metadata` keeps Phase 2 checkpoint contracts unchanged).
 
+## ADR-011: Lazy PyTorch Loading, `(path, mtime_ns, size)` Hot-Reload Caching, and Single-Entry Board Inference Cache
+- **Phase:** Phase 4 (Checkpoint Debugger Integration & Zero-Shot Transfer)
+- **Decision:**
+  1. Import `torch` and `src.agent.*` lazily inside `load_checkpoint_evaluator` / `CheckpointEvaluator._predict_q_2d` in `src/web/game_session.py` and inside `load_checkpoint_agent` / `CheckpointAgentFn.__call__` in `src/evaluate.py`, keeping module-level imports 100% `torch`-free.
+  2. Cache loaded CPU `CheckpointEvaluator` instances in a thread-safe dict keyed by resolved `Path` storing `(mtime_ns, file_size, evaluator)`, and invoke `GameSession._refresh_evaluator_if_needed()` once at the entry of `step_ai`, `step_human`, and `find_loss`.
+  3. Cache the single most recent `(board.shape, board.tobytes())` Q-value grid inside `CheckpointEvaluator`, map corrupt/incompatible `.pt` files to `ValueError` (HTTP `400`), and support both `--zero-shot-suite` (comparison table against `heuristic` and `random`) and `--boards` (single-agent multi-board table) in `src/evaluate.py`.
+- **Rationale:**
+  - Lazy imports preserve the Phase 1/1.5 `torch`-free import isolation invariants (`test_torch_not_imported_in_phase_1` and `test_torch_not_imported_in_phase_1_5`) and avoid PyTorch startup cost for baseline-only runs.
+  - Keying the cache by resolved `Path` and comparing `(mtime_ns, file_size)` replaces stale entries in-place when `best_9x9.pt` is overwritten during live training (avoiding unbounded cache growth and coarse timestamp collisions).
+  - `step_ai` and `find_loss` call `score_actions` immediately followed by `select_action` on the identical board; a single-entry board-bytes cache cuts CPU forward passes in half with zero stale-state risk.
+- **Alternatives Considered:** Top-level `import torch` in `game_session.py` and `evaluate.py` (rejected: breaks Phase 1/1.5 import isolation); keying cache by `(path, mtime)` tuple as dictionary key (rejected: retains old models in memory across repeated training overwrites); returning HTTP `500`/`501` on corrupt `.pt` files (rejected: HTTP `400` cleanly signals invalid checkpoint input).
+
 ---
 
 ## Template for New Decisions

@@ -188,6 +188,11 @@ body {
   color: #700000;
 }
 
+.win95-btn.btn-icon {
+  padding: 2px 6px;
+  min-width: 26px;
+}
+
 .win95-btn:disabled {
   color: var(--win95-shadow);
   text-shadow: 1px 1px 0 var(--win95-light);

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -18,6 +20,13 @@ from src.agent import (
     transform_d4_action,
 )
 from src.env import MinesweeperEnv, encode_board
+from src.evaluate import (
+    BOARD_ORDER,
+    evaluate_agent,
+    format_zero_shot_table,
+    load_checkpoint_agent,
+    run_zero_shot_suite,
+)
 
 
 class _RevealedCellPerturber(nn.Module):
@@ -409,3 +418,55 @@ def test_checkpoint_roundtrip_weights_only_and_full_resume(tmp_path: Path) -> No
     mismatched = DDQNAgent(hidden_channels=64, num_layers=3, device="cpu")
     with pytest.raises(ValueError, match="config"):
         mismatched.load_checkpoint(ckpt_path, weights_only=True)
+
+
+def test_evaluate_pt_checkpoint_and_zero_shot_suite(tmp_path: Path) -> None:
+    torch.manual_seed(21)
+    agent = DDQNAgent(hidden_channels=16, num_layers=2, device="cpu")
+    ckpt_path = tmp_path / "mini_6x6.pt"
+    agent.save_checkpoint(ckpt_path, metadata={"episode": 10})
+
+    agent_fn = load_checkpoint_agent(ckpt_path, device="cpu")
+    for rows, cols, mines in ((6, 6, 5), (16, 30, 99)):
+        res = evaluate_agent(
+            agent_fn=agent_fn,
+            rows=rows,
+            cols=cols,
+            num_mines=mines,
+            num_games=2,
+            seed=42,
+        )
+        assert 0.0 <= res["win_rate"] <= 100.0
+        assert res["steps_per_sec"] > 0.0
+        assert res["games"] == 2
+
+    suite = run_zero_shot_suite(str(ckpt_path), num_games=2, seed=42, device="cpu")
+    assert tuple(suite.keys()) == BOARD_ORDER
+    for board_name in BOARD_ORDER:
+        assert set(suite[board_name].keys()) == {"mini_6x6.pt", "heuristic", "random"}
+
+    table = format_zero_shot_table(
+        suite, agent_label="mini_6x6.pt", num_games=2, seed=42
+    )
+    for expected in (*BOARD_ORDER, "mini_6x6.pt", "heuristic", "random"):
+        assert expected in table
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "src.evaluate",
+            "--agent",
+            str(ckpt_path),
+            "--zero-shot-suite",
+            "--games",
+            "2",
+            "--device",
+            "cpu",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "Zero-Shot Transfer Suite" in proc.stdout
+    assert "16x30" in proc.stdout

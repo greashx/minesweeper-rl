@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
+from pathlib import Path
 import time
 from typing import Any
 
@@ -18,6 +19,8 @@ BOARD_PRESETS: dict[str, tuple[int, int, int]] = {
     "16x16": (16, 16, 40),
     "16x30": (16, 30, 99),
 }
+
+BOARD_ORDER: tuple[str, ...] = ("6x6", "9x9", "16x16", "16x30")
 
 
 def evaluate_agent(
@@ -89,27 +92,164 @@ def evaluate_agent(
     }
 
 
+def load_checkpoint_policy(
+    checkpoint_path: str | Path,
+    device: str = "auto",
+) -> tuple[Callable[[np.ndarray, dict[str, Any]], int], dict[str, Any]]:
+    """Lazily load a ``.pt`` checkpoint into a greedy ``DDQNAgent`` policy and metadata."""
+    ckpt_path = Path(checkpoint_path)
+    if not ckpt_path.is_file():
+        raise FileNotFoundError(f"Checkpoint not found: {ckpt_path}")
+
+    import torch
+
+    from src.agent import DDQNAgent
+
+    raw = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    model_cfg = raw.get("config") or {}
+    agent = DDQNAgent(
+        in_channels=int(model_cfg.get("in_channels", 11)),
+        hidden_channels=int(model_cfg.get("hidden_channels", 128)),
+        num_layers=int(model_cfg.get("num_layers", 5)),
+        device=device,
+    )
+    metadata = agent.load_checkpoint(ckpt_path, weights_only=True)
+    agent.online_net.eval()
+
+    def greedy_policy(obs: np.ndarray, info: dict[str, Any]) -> int:
+        return agent.select_action(obs, info["action_mask"], epsilon=0.0)
+
+    return greedy_policy, metadata
+
+
+def load_checkpoint_agent(
+    checkpoint_path: str | Path,
+    device: str = "auto",
+) -> Callable[[np.ndarray, dict[str, Any]], int]:
+    """Lazily load a ``.pt`` checkpoint into a greedy evaluation callable."""
+    policy, _ = load_checkpoint_policy(checkpoint_path, device=device)
+    return policy
+
+
+def _resolve_agent(
+    agent_spec: str | Path,
+    *,
+    seed: int = 42,
+    device: str = "auto",
+) -> tuple[str, Callable[[np.ndarray, dict[str, Any]], int]]:
+    spec_str = str(agent_spec)
+    if spec_str == "random":
+        return "random", RandomValidSolver(seed=seed)
+    if spec_str == "heuristic":
+        return "heuristic", SinglePointSolver(seed=seed)
+
+    ckpt_path = Path(agent_spec)
+    if ckpt_path.suffix != ".pt" and not ckpt_path.is_file():
+        raise ValueError(
+            f"Unknown agent {spec_str!r}: expected 'random', 'heuristic', or a .pt checkpoint path."
+        )
+    agent_fn = load_checkpoint_agent(ckpt_path, device=device)
+    return ckpt_path.name, agent_fn
+
+
+def run_zero_shot_suite(
+    agent_spec: str | Path,
+    num_games: int = 500,
+    seed: int = 42,
+    device: str = "auto",
+    boards: tuple[str, ...] | list[str] = BOARD_ORDER,
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Evaluate an agent alongside ``heuristic`` and ``random`` baselines across boards."""
+    agent_label, agent_fn = _resolve_agent(agent_spec, seed=seed, device=device)
+    suite: dict[str, dict[str, dict[str, Any]]] = {}
+
+    for board_name in boards:
+        rows, cols, num_mines = BOARD_PRESETS[board_name]
+        agents: dict[str, Callable[[np.ndarray, dict[str, Any]], int]] = {
+            agent_label: agent_fn,
+        }
+        if "heuristic" not in agents:
+            agents["heuristic"] = SinglePointSolver(seed=seed)
+        if "random" not in agents:
+            agents["random"] = RandomValidSolver(seed=seed)
+
+        board_results: dict[str, dict[str, Any]] = {}
+        for label, fn in agents.items():
+            metrics = evaluate_agent(
+                agent_fn=fn,
+                rows=rows,
+                cols=cols,
+                num_mines=num_mines,
+                num_games=num_games,
+                seed=seed,
+            )
+            metrics["board"] = board_name
+            board_results[label] = metrics
+        suite[board_name] = board_results
+
+    return suite
+
+
+def format_zero_shot_table(
+    suite: dict[str, dict[str, dict[str, Any]]],
+    *,
+    agent_label: str,
+    num_games: int,
+    seed: int,
+) -> str:
+    """Format a multi-board zero-shot suite comparison table."""
+    lines = [
+        f"Zero-Shot Transfer Suite | Agent: {agent_label} | Games/board: {num_games} | Seed: {seed}",
+        (
+            f"{'Board':<8} {'Agent':<22} {'Win Rate':>14} "
+            f"{'Safe Cleared':>14} {'Frontier':>10} {'Steps/s':>10}"
+        ),
+        "-" * 83,
+    ]
+    for board_name, agent_map in suite.items():
+        for label, m in agent_map.items():
+            win_col = f"{m['win_rate']:.2f}% ({m['wins']})"
+            lines.append(
+                f"{board_name:<8} {label:<22} {win_col:>14} "
+                f"{m['mean_safe_cleared_pct']:>13.2f}% "
+                f"{m['frontier_click_ratio']:>9.2f}% "
+                f"{m['steps_per_sec']:>10.1f}"
+            )
+    return "\n".join(lines)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Evaluate a Minesweeper agent on fixed-seed boards."
+        description="Evaluate a Minesweeper baseline or .pt checkpoint on fixed-seed boards."
     )
     parser.add_argument(
         "--agent",
         required=True,
-        choices=["random", "heuristic"],
-        help="Baseline agent to evaluate.",
+        help="Baseline ('random', 'heuristic') or path to a .pt checkpoint.",
     )
     parser.add_argument(
         "--board",
         default="9x9",
         choices=sorted(BOARD_PRESETS.keys()),
-        help="Board preset to evaluate on (default: 9x9).",
+        help="Single board preset to evaluate on (default: 9x9).",
+    )
+    parser.add_argument(
+        "--boards",
+        nargs="+",
+        default=None,
+        choices=sorted(BOARD_PRESETS.keys()),
+        help="Optional list of board presets (e.g., --boards 9x9 16x16 16x30).",
+    )
+    parser.add_argument(
+        "--zero-shot-suite",
+        action="store_true",
+        help="Evaluate across all presets (6x6, 9x9, 16x16, 16x30) against baselines.",
     )
     parser.add_argument(
         "--games",
         type=int,
-        default=500,
-        help="Number of fixed-seed games to run (default: 500).",
+        default=1000,
+        help="Number of fixed-seed games per board (default: 1000).",
     )
     parser.add_argument(
         "--seed",
@@ -117,41 +257,90 @@ def _build_parser() -> argparse.ArgumentParser:
         default=42,
         help="Base RNG seed (default: 42).",
     )
+    parser.add_argument(
+        "--device",
+        default="auto",
+        choices=["auto", "cpu", "cuda"],
+        help="Compute device for .pt checkpoints (default: auto).",
+    )
     return parser
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> list[dict[str, Any]]:
     parser = _build_parser()
-    args = parser.parse_args()
-    rows, cols, num_mines = BOARD_PRESETS[args.board]
+    args = parser.parse_args(argv)
 
-    if args.agent == "random":
-        solver = RandomValidSolver(seed=args.seed)
+    if args.zero_shot_suite:
+        agent_label, _ = _resolve_agent(args.agent, seed=args.seed, device=args.device)
+        boards = list(dict.fromkeys(args.boards)) if args.boards else list(BOARD_ORDER)
+        suite = run_zero_shot_suite(
+            args.agent,
+            num_games=args.games,
+            seed=args.seed,
+            device=args.device,
+            boards=boards,
+        )
+        print(
+            format_zero_shot_table(
+                suite,
+                agent_label=agent_label,
+                num_games=args.games,
+                seed=args.seed,
+            )
+        )
+        return [
+            {**metrics, "agent": label}
+            for board_map in suite.values()
+            for label, metrics in board_map.items()
+        ]
+
+    target_boards = list(dict.fromkeys(args.boards)) if args.boards else [args.board]
+    agent_label, agent_fn = _resolve_agent(args.agent, seed=args.seed, device=args.device)
+
+    results: list[dict[str, Any]] = []
+    for board_name in target_boards:
+        rows, cols, num_mines = BOARD_PRESETS[board_name]
+        metrics = evaluate_agent(
+            agent_fn=agent_fn,
+            rows=rows,
+            cols=cols,
+            num_mines=num_mines,
+            num_games=args.games,
+            seed=args.seed,
+        )
+        metrics["board"] = board_name
+        results.append(metrics)
+
+    if len(results) == 1:
+        m = results[0]
+        b = m["board"]
+        print(
+            f"Agent: {agent_label} | Board: {b} ({m['rows']}x{m['cols']}, {m['num_mines']} mines) "
+            f"| Games: {m['games']} | Seed: {m['seed']}"
+        )
+        print(f"  win_rate:              {m['win_rate']:.2f}% ({m['wins']}/{m['games']})")
+        print(f"  mean_safe_cleared_pct: {m['mean_safe_cleared_pct']:.2f}%")
+        print(f"  frontier_click_ratio:  {m['frontier_click_ratio']:.2f}%")
+        print(
+            f"  steps_per_sec:         {m['steps_per_sec']:.1f} "
+            f"({m['total_steps']} steps in {m['elapsed_sec']:.2f}s)"
+        )
     else:
-        solver = SinglePointSolver(seed=args.seed)
+        print(f"Agent: {agent_label} | Games/board: {args.games} | Seed: {args.seed}")
+        print(
+            f"{'Board':<8} {'Mines':>5} {'Win Rate':>14} {'Safe Cleared':>14} {'Frontier':>10} {'Steps/s':>10}"
+        )
+        print("-" * 67)
+        for m in results:
+            win_col = f"{m['win_rate']:.2f}% ({m['wins']})"
+            print(
+                f"{m['board']:<8} {m['num_mines']:>5d} {win_col:>14} "
+                f"{m['mean_safe_cleared_pct']:>13.2f}% "
+                f"{m['frontier_click_ratio']:>9.2f}% "
+                f"{m['steps_per_sec']:>10.1f}"
+            )
 
-    metrics = evaluate_agent(
-        agent_fn=solver,
-        rows=rows,
-        cols=cols,
-        num_mines=num_mines,
-        num_games=args.games,
-        seed=args.seed,
-    )
-
-    print(
-        f"Agent: {args.agent} | Board: {args.board} ({rows}x{cols}, {num_mines} mines) "
-        f"| Games: {metrics['games']} | Seed: {metrics['seed']}"
-    )
-    print(
-        f"  win_rate:              {metrics['win_rate']:.2f}% ({metrics['wins']}/{metrics['games']})"
-    )
-    print(f"  mean_safe_cleared_pct: {metrics['mean_safe_cleared_pct']:.2f}%")
-    print(f"  frontier_click_ratio:  {metrics['frontier_click_ratio']:.2f}%")
-    print(
-        f"  steps_per_sec:         {metrics['steps_per_sec']:.1f} "
-        f"({metrics['total_steps']} steps in {metrics['elapsed_sec']:.2f}s)"
-    )
+    return results
 
 
 if __name__ == "__main__":

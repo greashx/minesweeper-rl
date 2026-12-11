@@ -30,6 +30,6 @@ Each phase document includes:
 | **Phase 1.5** | [phase-1.5-web-debugger.md](phases/phase-1.5-web-debugger.md) | FastAPI server, `GameSession`, Win95 retro UI, `test_web.py` | `pytest tests/test_web.py` + live UI verified on `:8000` | `[x]` Complete |
 | **Phase 2** | [phase-2-fcn-ddqn.md](phases/phase-2-fcn-ddqn.md) | CPU PyTorch + TensorBoard, `MinesweeperFCN`, `ReplayBuffer` ($D_4$), `DDQNAgent`, `test_agent.py` | `pytest tests/test_agent.py` + masked TD & overfit pass | `[x]` Complete |
 | **Phase 3** | [phase-3-training-loop.md](phases/phase-3-training-loop.md) | `src/train.py`, CSV + TensorBoard logging, `--init-from` / `--resume`, `6×6` smoke test | Smoke run saves valid `.pt`, CSV & TB logs; resume works | `[x]` Complete |
-| **Phase 4** | [phase-4-debugger-transfer.md](phases/phase-4-debugger-transfer.md) | `.pt` checkpoint loading in web debugger & `evaluate.py`, zero-shot `16×16`/`16×30` eval | Full `pytest` + live Q-heatmap & Find-Loss verified | `[ ]` Pending |
+| **Phase 4** | [phase-4-debugger-transfer.md](phases/phase-4-debugger-transfer.md) | `.pt` checkpoint loading in web debugger & `evaluate.py`, zero-shot `16×16`/`16×30` eval | Full `pytest` + live Q-heatmap & Find-Loss verified | `[x]` Complete |
 
 > **At the end of every phase:** update `docs/ARCHITECTURE.md`, record any new ADRs in `docs/DECISION_PROCESS.md`, and check off `[x]` in the table above before committing and pushing.

@@ -25,6 +25,7 @@ const appState = {
 
 const dom = {
   modelSelect: document.getElementById("model-select"),
+  btnRefreshModels: document.getElementById("btn-refresh-models"),
   presetSelect: document.getElementById("preset-select"),
   seedInput: document.getElementById("seed-input"),
   btnPlay: document.getElementById("btn-play"),
@@ -196,11 +197,12 @@ function heatmapColorForScore(q, bounds) {
   if (!bounds.valid || typeof q !== "number" || !Number.isFinite(q)) {
     return null;
   }
-  const t = bounds.maxQ > bounds.minQ ? (q - bounds.minQ) / (bounds.maxQ - bounds.minQ) : 0.5;
+  const span = bounds.maxQ - bounds.minQ;
+  const t = span > 1e-6 ? (q - bounds.minQ) / span : 0.5;
   const clamped = Math.max(0, Math.min(1, t));
   // Red (0 deg) -> Yellow (60 deg) -> Green (120 deg)
   const hue = Math.round(clamped * 120);
-  return `hsla(${hue}, 88%, 52%, 0.42)`;
+  return `hsla(${hue}, 88%, 50%, 0.48)`;
 }
 
 function updateTileSizeVar(cols) {
@@ -373,7 +375,7 @@ function renderHeaderAndHud(game) {
     const fa = game.fatal_action;
     const qStr =
       typeof fa.q_value === "number" ? fa.q_value.toFixed(3) : "n/a";
-    dom.fatalDetails.textContent = `Next move hits mine at (${fa.row}, ${fa.col}) | score=${qStr}. Step → or click cell to trigger loss.`;
+    dom.fatalDetails.textContent = `Next move hits mine at (${fa.row}, ${fa.col}) | Q=${qStr}. Step → or click cell to trigger loss.`;
     dom.fatalCallout.classList.remove("hidden");
   } else {
     dom.fatalCallout.classList.add("hidden");
@@ -620,15 +622,28 @@ function showTooltipForTile(tile, clientX, clientY) {
   }
 
   dom.tooltip.textContent = parts.join(" | ");
-  dom.tooltip.style.left = `${clientX + 14}px`;
-  dom.tooltip.style.top = `${clientY + 14}px`;
   dom.tooltip.classList.remove("hidden");
+  const rect = dom.tooltip.getBoundingClientRect();
+  const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+  const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+  const left = Math.min(clientX + 14, maxLeft);
+  const top = Math.min(clientY + 14, maxTop);
+  dom.tooltip.style.left = `${left}px`;
+  dom.tooltip.style.top = `${top}px`;
 }
 
 function wireEvents() {
   dom.btnNew.addEventListener("click", handleNewGame);
   dom.smileyBtn.addEventListener("click", handleNewGame);
   dom.modelSelect.addEventListener("change", handleNewGame);
+  dom.btnRefreshModels.addEventListener("click", async () => {
+    try {
+      await refreshCheckpoints();
+      setBanner("Checkpoint list refreshed.", false);
+    } catch (err) {
+      setBanner(`Failed to refresh checkpoints: ${err.message}`, true);
+    }
+  });
   dom.presetSelect.addEventListener("change", handleNewGame);
 
   dom.btnPlay.addEventListener("click", togglePlayPause);

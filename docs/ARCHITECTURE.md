@@ -8,15 +8,15 @@ Minesweeper RL is architected around **strict process decoupling** between high-
 
 ```mermaid
 flowchart LR
-    subgraph EnvLayer["Environment & Evaluation (Phase 1 — Implemented)"]
+    subgraph EnvLayer["Environment & Evaluation (Phase 1 & 4 — Complete)"]
         ENV["src/env/minesweeper_env.py\nMinesweeperEnv + encode_board"]
         SOLV["src/env/solvers.py\nRandomValidSolver / SinglePointSolver"]
-        EVAL["src/evaluate.py\nevaluate_agent + CLI"]
+        EVAL["src/evaluate.py\nevaluate_agent + Zero-Shot CLI"]
         ENV --> EVAL
         SOLV --> EVAL
     end
 
-    subgraph TrainingProcess["Headless Training (Phase 2 & 3 — Implemented)"]
+    subgraph TrainingProcess["Headless Training (Phase 2 & 3 — Complete)"]
         NET["src/agent/network.py\nMinesweeperFCN"]
         BUF["src/agent/replay_buffer.py\nint8 Ring Buffer + D4"]
         AGT["src/agent/ddqn_agent.py\nDDQNAgent"]
@@ -28,13 +28,14 @@ flowchart LR
         TRN --> CKPT[("checkpoints/*.pt")]
     end
 
-    subgraph DebuggerProcess["Live Web Debugger (Phase 1.5 — Implemented; Phase 4 .pt Loader Planned)"]
-        SESS["src/web/game_session.py\nGameSession + Undo + Find-Loss"]
+    subgraph DebuggerProcess["Live Web Debugger (Phase 1.5 & 4 — Complete)"]
+        SESS["src/web/game_session.py\nGameSession + .pt Hot-Reload + Find-Loss"]
         SRV["src/web/server.py\nFastAPI (:8000)"]
         UI["src/web/static/*\nWin95 Retro HTML/CSS/JS"]
         ENV --> SESS
         SOLV --> SESS
-        CKPT -. "torch.no_grad()\nmap_location=cpu" .-> SESS
+        CKPT -- "torch.no_grad()\nmap_location=cpu" --> SESS
+        CKPT -- "lazy torch.load()" --> EVAL
         SESS --> SRV
         SRV --> UI
     end
@@ -61,17 +62,19 @@ flowchart LR
 - **`RandomValidSolver`**: Uniform sampler over `action_mask == 1`; scores valid cells `0.0`, revealed cells `None`.
 - **`SinglePointSolver`**: Fixed-point deterministic single-point constraint solver (infers guaranteed mines and safe tiles from revealed clues; falls back to frontier then random valid). Scores cells so the Phase 1.5 web UI can preview heatmaps/Top-3 before PyTorch is introduced.
 
-### `src/evaluate.py` *(Phase 1 — Complete; `.pt` support in Phase 4)*
-- **`BOARD_PRESETS`**: `6x6` (5 mines), `9x9` (10), `16x16` (40), `16x30` (99).
+### `src/evaluate.py` *(Phase 1 & 4 — Complete)*
+- **`BOARD_PRESETS` & `BOARD_ORDER`**: `6x6` (5 mines), `9x9` (10), `16x16` (40), `16x30` (99).
 - **`evaluate_agent(agent_fn, rows, cols, num_mines, num_games=500, seed=42)`**: Deterministic fixed-seed harness returning `win_rate`, `mean_safe_cleared_pct`, `frontier_click_ratio`, `steps_per_sec`, and episode counters.
+- **`.pt` Checkpoint & Zero-Shot Suite Support:** Lazily loads `MinesweeperFCN` via `load_checkpoint_agent` / `load_checkpoint_policy` (`--device auto|cpu|cuda`) under `torch.no_grad()` while preserving top-level `torch`-free imports. Supports `--agent <path.pt>`, `--boards <preset ...>`, and `--zero-shot-suite` (`run_zero_shot_suite` / `format_zero_shot_table`) comparing the agent against `heuristic` and `random` across `6×6`, `9×9`, `16×16`, and `16×30`.
 
 ### `configs/` *(Phase 1 — Complete)*
 - `configs/board_6x6.yaml` and `configs/board_9x9.yaml`: Board geometry, full DDQN hyperparameters (`hidden_channels=128`, `batch_size=128`, `buffer_size=100_000`, `gamma=0.15`, `lr=1e-3 -> 1e-4`, `tau=0.005`, `eps=1.0 -> 0.01`), evaluation cadence, and dual CSV/TensorBoard logging config.
 
-### `src/web/game_session.py` *(Phase 1.5 — Complete; Phase 4 `.pt` loader planned)*
-- **`ModelEvaluator(Protocol)` & `SolverEvaluator`**: Pluggable scoring/action-selection interface wrapping `SinglePointSolver` (`"heuristic"`) and `RandomValidSolver` (`"random"`), plus `load_checkpoint_evaluator(checkpoint_path)` as a clean Phase 4 `.pt` hook (raises `FileNotFoundError` when missing or `NotImplementedError` until Phase 4; zero `torch` imports in Phase 1.5).
-- **`GameSnapshot`**: Frozen dataclass storing deep copies of `board`, `mines`, `mines_placed`, `step_count`, `safe_cleared`, `status`, `reward`, `last_action`, `fatal_action`, and `env_rng_state`.
-- **`GameSession`**: Wraps `MinesweeperEnv` with immutable snapshot history (`undo()` restores exact state including mine hits and recomputes `_neighbor_counts`), `step_ai(epsilon=0.0)`, `step_human(row, col)`, `find_loss(max_episodes=200)` (stops 1 move before a fatal click with `fatal_action` populated, or leaves the session intact if no loss occurs), and `get_state_payload()`.
+### `src/web/game_session.py` *(Phase 1.5 & 4 — Complete)*
+- **`ModelEvaluator(Protocol)`, `SolverEvaluator` & `CheckpointEvaluator`**: Pluggable scoring/action-selection interface wrapping `SinglePointSolver` (`"heuristic"`), `RandomValidSolver` (`"random"`), and `CheckpointEvaluator` for `.pt` checkpoints.
+- **`load_checkpoint_evaluator(checkpoint_path)`**: Lazily imports `torch` and `MinesweeperFCN` (keeping module import `torch`-free), loads weights on CPU (`map_location="cpu"`, `torch.no_grad()`, `.eval()`), validates checkpoint schemas (raising `FileNotFoundError` when missing or `ValueError` when corrupt), and caches evaluators keyed by resolved path with `(mtime_ns, file_size)` validation plus `clear_checkpoint_cache()`.
+- **Single-Entry Board Pass Cache & Hot-Reloading:** `CheckpointEvaluator` caches the most recent `(board.shape, board.tobytes())` Q-map so paired `score_actions` + `select_action` calls share one CPU forward pass, and `GameSession._refresh_evaluator_if_needed()` hot-reloads updated `.pt` files automatically before `step_ai`, `step_human`, and `find_loss`.
+- **`GameSnapshot` & `GameSession`**: Immutable snapshot history (`undo()` restores exact state including mine hits and recomputes `_neighbor_counts`), `step_ai(epsilon=0.0)`, `step_human(row, col)`, `find_loss(max_episodes=200)` (stops 1 move before a fatal click with `fatal_action` populated, or leaves the session intact if no loss occurs), and `get_state_payload()`.
 
 ### `src/web/server.py` *(Phase 1.5 — Complete)*
 - **`create_app(checkpoints_dir=None)` & `app`**: FastAPI application with a `threading.Lock` protecting `GameSession`, `/static` mount, and REST endpoints:
@@ -84,9 +87,9 @@ flowchart LR
   - `POST /api/find-loss` → optional `{max_episodes}` (default `200`)
 - Translates domain errors cleanly: `ValueError` → `400`, `FileNotFoundError` → `404`, `NotImplementedError` → `501`.
 
-### `src/web/static/` *(Phase 1.5 — Complete)*
+### `src/web/static/` *(Phase 1.5 & 4 — Complete)*
 - Zero-build vanilla `index.html`, `style.css`, and `app.js` styled in classic Windows 95 aesthetics (beveled `#c0c0c0` window, LED mine/step counters, smiley reset button, classic clue colors, adaptive tile sizing for `6×6` through `16×30`).
-- Interactive controls: Play/Pause + Speed slider (`1–20` moves/sec), Step Forward (`→`), Undo (`←`), New Game (`N`), Find Next Loss (`L`), Q-Value Heatmap (`H`), X-Ray Mines (`X`), Top-3 badges, client-side right-click visual flags (`🚩`), hover Q-value tooltips, fatal click callout, and keyboard shortcuts (`Space`, `ArrowRight`, `ArrowLeft`, `X`, `H`, `L`, `N`, ignored when focus is in `<input>`/`<select>`).
+- Interactive controls: Play/Pause + Speed slider (`1–20` moves/sec), Step Forward (`→`), Undo (`←`), New Game (`N`), Find Next Loss (`L`), Refresh Checkpoints (`↻`), Q-Value Heatmap (`H` with `span > 1e-6` flat-board guard), X-Ray Mines (`X`), Top-3 badges, client-side right-click visual flags (`🚩`), viewport-clamped hover Q-value tooltips (3 decimal places + Top-3 rank), fatal click callout, and keyboard shortcuts (`Space`, `ArrowRight`, `ArrowLeft`, `X`, `H`, `L`, `N`, ignored when focus is in `<input>`/`<select>`).
 
 ### `src/agent/` *(Phase 2 — Complete)*
 - **`src/agent/network.py` (`MinesweeperFCN(nn.Module)`)**:
@@ -118,12 +121,9 @@ flowchart LR
 
 ---
 
-## 3. Planned Components (Upcoming Phases)
+## 3. Planned Components (All Phases Complete)
 
-| Component | Target Phase | Key Contract / Boundary |
-|---|---|---|
-| `src/web/game_session.py` (`.pt` loader) | Phase 4 | Implement `load_checkpoint_evaluator` with `MinesweeperFCN` under `torch.no_grad()` on CPU (`map_location="cpu"`) and `(path, mtime)` cache |
-| `src/evaluate.py` (`.pt` & zero-shot suite) | Phase 4 | Support `--agent checkpoints/<file>.pt` and `--zero-shot-suite` across `6×6`, `9×9`, `16×16`, `16×30` |
+All Phase 0–4 components (`MinesweeperEnv`, baseline solvers, `MinesweeperFCN`, $D_4$ `ReplayBuffer`, `DDQNAgent`, `src/train.py`, `src/evaluate.py` zero-shot CLI, and the FastAPI Win95 Web Debugger with `.pt` hot-reloading) are implemented and verified.
 
 ---
 

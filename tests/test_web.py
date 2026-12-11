@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -10,7 +12,11 @@ from fastapi.testclient import TestClient
 import numpy as np
 import pytest
 
-from src.web.game_session import GameSession
+from src.web.game_session import (
+    GameSession,
+    clear_checkpoint_cache,
+    load_checkpoint_evaluator,
+)
 from src.web.server import app, create_app
 
 REQUIRED_PAYLOAD_KEYS = {
@@ -248,7 +254,7 @@ def test_find_loss_no_loss_preserves_session_intact() -> None:
         assert after[key] == before[key]
 
 
-def test_error_handling_for_invalid_inputs_and_phase4_hook(tmp_path: Path) -> None:
+def test_error_handling_for_invalid_inputs_and_corrupt_checkpoint(tmp_path: Path) -> None:
     (tmp_path / "dummy.pt").write_bytes(b"stub")
     client = TestClient(create_app(checkpoints_dir=tmp_path))
 
@@ -272,8 +278,156 @@ def test_error_handling_for_invalid_inputs_and_phase4_hook(tmp_path: Path) -> No
     )
     assert missing_pt.status_code == 404
 
-    # Existing .pt checkpoint hits Phase 4 NotImplementedError hook -> 501
+    # Corrupt .pt checkpoint -> 400
     stub_pt = client.post(
         "/api/new-game", json={"model_path": "checkpoints/dummy.pt"}
     )
-    assert stub_pt.status_code == 501
+    assert stub_pt.status_code == 400
+
+
+def test_checkpoint_discovery_inference_resizing_and_find_loss(tmp_path: Path) -> None:
+    import torch
+    from src.agent import DDQNAgent
+
+    clear_checkpoint_cache()
+    torch.manual_seed(11)
+    agent = DDQNAgent(hidden_channels=16, num_layers=2, device="cpu")
+    ckpt_path = tmp_path / "test_6x6.pt"
+    agent.save_checkpoint(
+        ckpt_path,
+        metadata={"run_name": "test_web", "episode": 5, "board": {"rows": 6, "cols": 6, "num_mines": 5}},
+    )
+
+    client = TestClient(create_app(checkpoints_dir=tmp_path))
+    models = client.get("/api/checkpoints").json()["models"]
+    assert "checkpoints/test_6x6.pt" in models
+
+    # Load .pt checkpoint on 6x6
+    s0 = client.post(
+        "/api/new-game",
+        json={"rows": 6, "cols": 6, "mines": 5, "seed": 42, "model_path": "checkpoints/test_6x6.pt"},
+    )
+    assert s0.status_code == 200
+    data0 = s0.json()
+    _assert_valid_payload(data0, 6, 6)
+    assert data0["model"] == "checkpoints/test_6x6.pt"
+    assert len(data0["top_k"]) == 3
+    top_scores = [item["q_value"] for item in data0["top_k"]]
+    assert top_scores == sorted(top_scores, reverse=True)
+    for r in range(6):
+        for c in range(6):
+            assert isinstance(data0["q_values"][r][c], float)
+            assert math.isfinite(data0["q_values"][r][c])
+
+    # Human step + AI step + Undo with .pt checkpoint
+    s1 = client.post("/api/step/human", json={"row": 2, "col": 2}).json()
+    _assert_valid_payload(s1, 6, 6)
+    assert s1["step"] == 1
+    for r in range(6):
+        for c in range(6):
+            if s1["board"][r][c] != -1:
+                assert s1["q_values"][r][c] is None
+            elif s1["status"] == "playing":
+                assert isinstance(s1["q_values"][r][c], float)
+
+    s2 = client.post("/api/step/ai", json={"epsilon": 0.0}).json()
+    _assert_valid_payload(s2, 6, 6)
+    assert s2["step"] == 2
+    assert client.post("/api/history/undo").json() == s1
+
+    # Zero-shot live resizing to 16x16 and 16x30 using the same 6x6 checkpoint
+    for rows, cols, mines in ((16, 16, 40), (16, 30, 99)):
+        resized = client.post(
+            "/api/new-game",
+            json={
+                "rows": rows,
+                "cols": cols,
+                "mines": mines,
+                "seed": 7,
+                "model_path": "checkpoints/test_6x6.pt",
+            },
+        )
+        assert resized.status_code == 200
+        rdata = resized.json()
+        _assert_valid_payload(rdata, rows, cols)
+        assert rdata["mines_total"] == mines
+        assert len(rdata["top_k"]) == 3
+        assert isinstance(rdata["q_values"][0][0], float)
+        assert math.isfinite(rdata["q_values"][0][0])
+
+    # Find Next Loss on 6x6 with .pt checkpoint stops 1 move before fatal click
+    client.post(
+        "/api/new-game",
+        json={"rows": 6, "cols": 6, "mines": 5, "seed": 19, "model_path": "checkpoints/test_6x6.pt"},
+    )
+    loss_res = client.post("/api/find-loss", json={"max_episodes": 200})
+    assert loss_res.status_code == 200
+    pre_fatal = loss_res.json()
+    _assert_valid_payload(pre_fatal, 6, 6)
+    assert pre_fatal["found_loss"] is True
+    assert pre_fatal["status"] == "playing"
+    fatal = pre_fatal["fatal_action"]
+    assert fatal is not None
+    fr, fc = fatal["row"], fatal["col"]
+    assert pre_fatal["board"][fr][fc] == -1
+    assert pre_fatal["mines"][fr][fc] == 1
+
+    # Next AI step deterministically hits the exact fatal mine
+    after = client.post("/api/step/ai", json={"epsilon": 0.0}).json()
+    assert after["status"] == "lost"
+    assert after["last_action"]["row"] == fr
+    assert after["last_action"]["col"] == fc
+
+
+def test_checkpoint_hot_reload_cache_by_mtime(tmp_path: Path) -> None:
+    import torch
+    from src.agent import DDQNAgent
+
+    clear_checkpoint_cache()
+    torch.manual_seed(1)
+    ckpt = tmp_path / "live.pt"
+
+    agent_a = DDQNAgent(hidden_channels=16, num_layers=2, device="cpu")
+    with torch.no_grad():
+        agent_a.online_net.head.bias.fill_(0.0)
+    agent_a.save_checkpoint(ckpt, metadata={"version": 1})
+
+    ev1 = load_checkpoint_evaluator(ckpt)
+    ev2 = load_checkpoint_evaluator(ckpt)
+    assert ev1 is ev2
+
+    board = np.full((6, 6), -1, dtype=np.int8)
+    mask = np.ones((36,), dtype=np.int8)
+    q_before = float(ev1.score_actions(board, mask)[0, 0])
+
+    # Overwrite checkpoint with shifted head bias and bumped mtime
+    stat_before = ckpt.stat()
+    agent_b = DDQNAgent(hidden_channels=16, num_layers=2, device="cpu")
+    agent_b.online_net.load_state_dict(agent_a.online_net.state_dict())
+    with torch.no_grad():
+        agent_b.online_net.head.bias.fill_(5.0)
+    agent_b.save_checkpoint(ckpt, metadata={"version": 2})
+    os.utime(ckpt, (stat_before.st_atime + 2, stat_before.st_mtime + 2))
+
+    ev3 = load_checkpoint_evaluator(ckpt)
+    assert ev3 is not ev1
+    q_after = float(ev3.score_actions(board, mask)[0, 0])
+    assert q_after == pytest.approx(q_before + 5.0, abs=1e-4)
+
+    # Active GameSession hot-reloads on next step without restarting
+    session = GameSession(rows=6, cols=6, num_mines=5, seed=3, model_path="checkpoints/live.pt", checkpoints_dir=tmp_path)
+    stat_mid = ckpt.stat()
+    with torch.no_grad():
+        agent_b.online_net.head.bias.fill_(-4.0)
+    agent_b.save_checkpoint(ckpt, metadata={"version": 3})
+    os.utime(ckpt, (stat_mid.st_atime + 2, stat_mid.st_mtime + 2))
+
+    payload = session.step_human(2, 2)
+    hidden_qs = [
+        payload["q_values"][r][c]
+        for r in range(6)
+        for c in range(6)
+        if payload["q_values"][r][c] is not None
+    ]
+    assert hidden_qs
+    assert max(hidden_qs) < -2.0
