@@ -64,11 +64,12 @@ flowchart LR
 
 ### `src/evaluate.py` *(Phase 1 & 4 — Complete)*
 - **`BOARD_PRESETS` & `BOARD_ORDER`**: `6x6` (5 mines), `9x9` (10), `16x16` (40), `16x30` (99).
-- **`evaluate_agent(agent_fn, rows, cols, num_mines, num_games=500, seed=42)`**: Deterministic fixed-seed harness returning `win_rate`, `mean_safe_cleared_pct`, `frontier_click_ratio`, `steps_per_sec`, and episode counters.
+- **`evaluate_agent(agent_fn, rows, cols, num_mines, num_games=500, seed=42)`**: Deterministic fixed-seed harness returning `win_rate`, `mean_safe_cleared_pct`, `frontier_click_ratio`, `steps_per_sec`, and episode counters (standalone CLI `--games` defaults to `1000`).
 - **`.pt` Checkpoint & Zero-Shot Suite Support:** Lazily loads `MinesweeperFCN` via `load_checkpoint_agent` / `load_checkpoint_policy` (`--device auto|cpu|cuda`) under `torch.no_grad()` while preserving top-level `torch`-free imports. Supports `--agent <path.pt>`, `--boards <preset ...>`, and `--zero-shot-suite` (`run_zero_shot_suite` / `format_zero_shot_table`) comparing the agent against `heuristic` and `random` across `6×6`, `9×9`, `16×16`, and `16×30`.
 
-### `configs/` *(Phase 1 — Complete)*
-- `configs/board_6x6.yaml` and `configs/board_9x9.yaml`: Board geometry, full DDQN hyperparameters (`hidden_channels=128`, `batch_size=128`, `buffer_size=100_000`, `gamma=0.15`, `lr=1e-3 -> 1e-4`, `tau=0.005`, `eps=1.0 -> 0.01`), evaluation cadence, and dual CSV/TensorBoard logging config.
+### `configs/` *(Phase 1 & Fine-Tuning — Complete)*
+- `configs/board_6x6.yaml` and `configs/board_9x9.yaml`: Board geometry, full DDQN hyperparameters (`in_channels=11`, `hidden_channels=128`, `batch_size=128`, `buffer_size=100_000`, `gamma=0.15`, `lr=1e-3 -> 1e-4`, `tau=0.005`, `eps=1.0 -> 0.01`, `eps_decay_episodes=8000` on `6×6` and `35000` on `9×9`, `lr_schedule=plateau`, `lr_gate_on_eps_floor=true`), fixed-seed `eval_games=500`, and dual CSV/TensorBoard logging config.
+- `configs/finetune_9x9.yaml`: Fine-tuning schedule from a converged `9×9` checkpoint (`finetune=true`, `episodes=120_000`, `min_buffer_size=15_000` warm-up, `lr=1e-4 -> 3e-5` via monotonic `cosine`, `eps=0.015 -> 0.01`, `eval_games=500`).
 
 ### `src/web/game_session.py` *(Phase 1.5 & 4 — Complete)*
 - **`ModelEvaluator(Protocol)`, `SolverEvaluator` & `CheckpointEvaluator`**: Pluggable scoring/action-selection interface wrapping `SinglePointSolver` (`"heuristic"`), `RandomValidSolver` (`"random"`), and `CheckpointEvaluator` for `.pt` checkpoints.
@@ -104,11 +105,11 @@ flowchart LR
   - `update(batch)` computes masked Double DQN targets (`online_net` argmax masked with `-1e9`, evaluated by `target_net`, zeroing bootstrap on both `done=1` and all-masked `next_masks` states), clips gradients, and performs Polyak soft sync (or periodic hard sync).
   - `save_checkpoint(path, metadata)` writes atomically via `.tmp` + `os.replace`; `load_checkpoint(path, weights_only=...)` supports both `--init-from` (`weights_only=True`, loading `model_state_dict` into both nets with fresh optimizer/steps) and `--resume` (`weights_only=False`).
 
-### `src/train.py` *(Phase 3 — Complete)*
+### `src/train.py` *(Phase 3 & Fine-Tuning — Complete)*
 - **Strict Process Decoupling:** Headless CLI entry point (`python -m src.train --config <yaml>`) with zero `src.web`, `fastapi`, or `uvicorn` imports.
-- **CLI & Overrides:** Supports `--config`, `--episodes`, `--init-from` (weights-only cross-board warm-start), `--resume` (full state continuation; mutually exclusive with `--init-from`), `--device auto|cpu|cuda`, `--run-name`, `--seed`, plus optional `--eval-every`, `--eval-games`, `--checkpoint-every`, `--checkpoint-dir`, `--log-dir`, and `--tb-dir`.
-- **Training & Scheduling:** Linear `epsilon` decay (`compute_epsilon`), warmup gating (`max(min_buffer_size, batch_size)`), `D_4`-augmented `ReplayBuffer.sample`, `DDQNAgent.update`, and `ReduceLROnPlateau(mode="max")` stepped on `eval_win_rate`.
-- **Evaluation & Checkpoint Lifecycle:** Runs greedy `evaluate_agent` (`epsilon=0.0`) every `eval_every` episodes and always on the final target episode:
+- **CLI & Overrides:** Supports `--config`, `--episodes`, `--extra-episodes`, `--init-from` (weights-only cross-board warm-start), `--resume` (full state continuation; mutually exclusive with `--init-from`), `--finetune` (resets LR/scheduler/epsilon for post-convergence fine-tuning while preserving online + target + Adam curvature state), `--lr`, `--lr-min`, `--lr-schedule (plateau|cosine)`, `--eps-start`, `--eps-end`, `--eps-decay-episodes`, `--min-buffer-size`/`--warmup-steps`, `--device auto|cpu|cuda`, `--run-name`, `--seed`, plus `--eval-every`, `--eval-games`, `--checkpoint-every`, `--checkpoint-dir`, `--log-dir`, and `--tb-dir`.
+- **Training & Scheduling:** Linear `epsilon` decay (`compute_epsilon`), replay buffer warm-up gating (`max(min_buffer_size, batch_size)` transitions collected before updates start), `D_4`-augmented `ReplayBuffer.sample`, `DDQNAgent.update`, and either $\epsilon$-gated `ReduceLROnPlateau(mode="max")` (stepped on `eval_win_rate` only after warm-up and `epsilon <= eps_end`) or monotonic `CosineAnnealingLR` (stepped per episode post-warm-up up to `T_max`).
+- **Evaluation & Checkpoint Lifecycle:** Runs greedy `evaluate_agent` (`epsilon=0.0`) every `eval_every` episodes (relative to `start_episode` in `--finetune` mode) and always on the final target episode:
   - `checkpoints/best_<H>x<W>.pt` — updated whenever `eval_win_rate` improves.
   - `checkpoints/<run_name>_ep_<NNNNNN>.pt` — saved periodically every `checkpoint_every` episodes.
   - `checkpoints/<run_name>_latest.pt` — saved in `finally` on completion or `KeyboardInterrupt`.
@@ -116,8 +117,8 @@ flowchart LR
   - **CSV (`logs/<run_name>.csv`, always enabled):** Header `episode, total_steps, epsilon, lr, train_loss, mean_q, eval_win_rate, eval_safe_cleared_pct, eval_frontier_ratio, elapsed_sec`; appends without rewriting header on `--resume`.
   - **TensorBoard (`runs/<run_name>/`, controlled by `logging.tensorboard`):** Logs `train/*` (`epsilon`, `lr`, `episode_reward`, `episode_steps`, `buffer_size`, `loss`, `mean_q`) and `eval/*` (`win_rate`, `safe_cleared_pct`, `frontier_ratio`, `steps_per_sec`); gracefully emits a `RuntimeWarning` and continues with CSV-only logging if TensorBoard is unavailable.
 
-### `notebooks/train_colab.ipynb` *(Phase 3 — Complete)*
-- Ready-to-run Colab GPU (`T4` / `L4` / `A100`) notebook mounting optional Google Drive storage, cloning/pulling the repo, running `src/train.py` for Stage 1 (`6×6`), Stage 2 (`9×9` standalone or `--init-from best_6x6.pt`), and `--resume`, launching inline TensorBoard, plotting CSV metrics, and running zero-shot evaluation / artifact download.
+### `notebooks/train_colab.ipynb` *(Phase 3 & Fine-Tuning — Complete)*
+- Ready-to-run Colab GPU (`T4` / `L4` / `A100`) notebook mounting optional Google Drive storage, cloning/pulling the repo, running `src/train.py` for Stage 1 (`6×6`), Stage 2 (`9×9` standalone or `--init-from best_6x6.pt`), `--resume`, Cell 10 zero-shot transfer baseline (`9×9`, `16×16`, `16×30` @ `1,000` games), Cell 11 500-ep fine-tuning smoke test, Cell 12 Stage 3 fine-tuning (`configs/finetune_9x9.yaml`), and Cell 13 post-fine-tune evaluation & comparison plots.
 
 ---
 

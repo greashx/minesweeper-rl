@@ -88,6 +88,15 @@
   - `step_ai` and `find_loss` call `score_actions` immediately followed by `select_action` on the identical board; a single-entry board-bytes cache cuts CPU forward passes in half with zero stale-state risk.
 - **Alternatives Considered:** Top-level `import torch` in `game_session.py` and `evaluate.py` (rejected: breaks Phase 1/1.5 import isolation); keying cache by `(path, mtime)` tuple as dictionary key (rejected: retains old models in memory across repeated training overwrites); returning HTTP `500`/`501` on corrupt `.pt` files (rejected: HTTP `400` cleanly signals invalid checkpoint input).
 
+## ADR-012: $\epsilon$-Gated Plateau / Cosine LR Scheduling, Fine-Tuning `--resume` with Buffer Warm-Up, and 500-Game Fixed-Seed Eval
+- **Phase:** Post-Phase-3 Fine-Tuning & Scheduling Stabilization
+- **Decision:**
+  1. Standardize periodic training evaluation on `eval_games=500` with fixed `eval_seed=42` (`1,000` default for standalone `src.evaluate` CLI runs), and accelerate `epsilon` decay (`eps_decay_episodes=8000` on `6×6`, `35000` on `9×9`).
+  2. Gate `ReduceLROnPlateau` (`lr_gate_on_eps_floor=True`) so LR cannot step down before replay buffer warm-up completes and `epsilon` reaches `eps_end`, and add a monotonic `CosineAnnealingLR` option (`lr_schedule: cosine`) bounded by `T_max` so LR never rebounds.
+  3. Add `--finetune` alongside `--resume` (plus CLI overrides `--lr`, `--lr-min`, `--lr-schedule`, `--eps-start`, `--eps-end`, `--eps-decay-episodes`, `--min-buffer-size`/`--warmup-steps`, `--extra-episodes`) and `configs/finetune_9x9.yaml` (`120k` additional episodes, `15,000`-step buffer warm-up, $\epsilon: 0.015 \to 0.01$, cosine LR `1e-4 -> 3e-5`), keeping `in_channels=11`.
+- **Rationale:** In the initial `100k`-episode `9×9` Colab run, `ReduceLROnPlateau` hit `lr_min=1e-4` by episode `40k` while $\epsilon \approx 0.47$, starving low-$\epsilon$ policy refinement until $\epsilon$ reached `0.01` at `75k`, while `200`-game eval introduced `±4–5%` binomial noise. Gating LR on `eps_end` (or using monotonic cosine annealing during fine-tuning) keeps high-LR exploration separate from low-LR greedy polishing; preserving online + target + Adam curvature state while resetting LR/scheduler and warming up a fresh `15k`-step replay buffer avoids catastrophic forgetting or early-batch correlation; and retaining `11` input channels preserves compatibility with the `100k` weights before testing any 12th mine-density channel.
+- **Alternatives Considered:** Unconditionally stepping `ReduceLROnPlateau` from episode 1 (rejected: premature LR collapse under exploration noise); switching immediately to 12 input channels with global mine density (rejected: breaks direct fine-tuning from the `100k` checkpoint and is deferred to a separate from-scratch experiment if `/api/find-loss` shows endgame mine-counting errors).
+
 ---
 
 ## Template for New Decisions

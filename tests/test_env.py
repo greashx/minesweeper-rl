@@ -55,6 +55,21 @@ def test_yaml_configs_load_valid_types() -> None:
         assert cfg["logging"]["csv"] is True
         assert cfg["logging"]["tensorboard"] is True
 
+    cfg_9 = yaml.safe_load((PROJECT_ROOT / "configs" / "board_9x9.yaml").read_text(encoding="utf-8"))
+    assert cfg_9["training"]["eps_decay_episodes"] == 35000
+    assert cfg_9["training"]["lr_gate_on_eps_floor"] is True
+    assert cfg_9["evaluation"]["eval_games"] == 500
+
+    cfg_ft = yaml.safe_load((PROJECT_ROOT / "configs" / "finetune_9x9.yaml").read_text(encoding="utf-8"))
+    assert cfg_ft["board"] == {"rows": 9, "cols": 9, "num_mines": 10}
+    assert cfg_ft["model"]["in_channels"] == 11
+    assert cfg_ft["training"]["finetune"] is True
+    assert cfg_ft["training"]["min_buffer_size"] == 15000
+    assert cfg_ft["training"]["lr"] == pytest.approx(1e-4)
+    assert cfg_ft["training"]["lr_min"] == pytest.approx(3e-5)
+    assert cfg_ft["training"]["lr_schedule"] == "cosine"
+    assert cfg_ft["evaluation"]["eval_games"] == 500
+
 
 def test_env_constructor_validation() -> None:
     with pytest.raises(ValueError):

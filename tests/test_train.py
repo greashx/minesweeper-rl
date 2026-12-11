@@ -297,3 +297,229 @@ def test_train_tensorboard_graceful_fallback(
     assert summary["tb_dir"] is None
     assert (tmp_path / "checkpoints" / "tb_fallback_latest.pt").is_file()
     assert (tmp_path / "logs" / "tb_fallback.csv").is_file()
+
+
+def test_plateau_lr_gated_until_epsilon_floor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg_path = _write_test_config(
+        tmp_path,
+        name="gated_plateau.yaml",
+        rows=6,
+        cols=6,
+        num_mines=5,
+        episodes=6,
+        eval_every=1,
+        eval_games=2,
+        checkpoint_every=10,
+        tensorboard=False,
+    )
+    cfg = load_config(cfg_path)
+    cfg["training"]["min_buffer_size"] = 4
+    cfg["training"]["batch_size"] = 4
+    cfg["training"]["lr"] = 1.0e-3
+    cfg["training"]["lr_min"] = 1.0e-4
+    cfg["training"]["lr_patience"] = 1
+    cfg["training"]["lr_factor"] = 0.5
+    cfg["training"]["lr_schedule"] = "plateau"
+    cfg["training"]["lr_gate_on_eps_floor"] = True
+    cfg["training"]["eps_start"] = 1.0
+    cfg["training"]["eps_end"] = 0.01
+    cfg["training"]["eps_decay_episodes"] = 2
+
+    def constant_eval(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {
+            "win_rate": 50.0,
+            "mean_safe_cleared_pct": 75.0,
+            "frontier_click_ratio": 90.0,
+            "steps_per_sec": 100.0,
+        }
+
+    monkeypatch.setattr("src.train.evaluate_agent", constant_eval)
+    summary = train(cfg, run_name="gated_run", device="cpu")
+
+    with summary["csv_path"].open("r", encoding="utf-8", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    assert len(rows) == 6
+    lrs = [float(r["lr"]) for r in rows]
+    # Episodes 1 and 2 have epsilon > eps_end, so LR must remain gated at 1e-3.
+    assert lrs[0] == pytest.approx(1e-3)
+    assert lrs[1] == pytest.approx(1e-3)
+    # After epsilon reaches 0.01 on ep 3 and plateaus past patience=1, LR steps down.
+    assert lrs[-1] < 1e-3
+
+
+def test_cosine_lr_schedule_decays_monotonically(tmp_path: Path) -> None:
+    cfg_path = _write_test_config(
+        tmp_path,
+        name="cosine.yaml",
+        rows=6,
+        cols=6,
+        num_mines=5,
+        episodes=8,
+        eval_every=1,
+        eval_games=2,
+        checkpoint_every=10,
+        tensorboard=False,
+    )
+    cfg = load_config(cfg_path)
+    cfg["training"]["min_buffer_size"] = 4
+    cfg["training"]["batch_size"] = 4
+    cfg["training"]["lr"] = 1.0e-4
+    cfg["training"]["lr_min"] = 3.0e-5
+    cfg["training"]["lr_schedule"] = "cosine"
+    cfg["training"]["eps_start"] = 0.015
+    cfg["training"]["eps_end"] = 0.01
+    cfg["training"]["eps_decay_episodes"] = 6
+
+    summary = train(cfg, run_name="cosine_run", device="cpu")
+    with summary["csv_path"].open("r", encoding="utf-8", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    lrs = [float(r["lr"]) for r in rows]
+    assert len(lrs) == 8
+    for i in range(len(lrs) - 1):
+        assert lrs[i] >= lrs[i + 1] - 1e-12
+    assert lrs[-1] < lrs[0]
+    assert lrs[-1] == pytest.approx(3.0e-5, rel=1e-3)
+
+
+def test_finetune_resume_overrides_and_buffer_warmup(tmp_path: Path) -> None:
+    cfg_9 = _write_test_config(
+        tmp_path,
+        name="base_9x9.yaml",
+        rows=9,
+        cols=9,
+        num_mines=10,
+        episodes=5,
+        eval_every=5,
+        eval_games=4,
+        checkpoint_every=5,
+        tensorboard=False,
+    )
+    base_summary = main(
+        [
+            "--config",
+            str(cfg_9),
+            "--device",
+            "cpu",
+            "--run-name",
+            "base_9x9",
+        ]
+    )
+    base_ckpt = tmp_path / "checkpoints" / "base_9x9_latest.pt"
+    base_loaded = torch.load(base_ckpt, map_location="cpu", weights_only=False)
+    base_updates = int(base_loaded["update_steps"])
+
+    # Warm-up gate check: with high min_buffer_size, zero gradient updates should occur
+    gated = main(
+        [
+            "--config",
+            str(cfg_9),
+            "--resume",
+            str(base_ckpt),
+            "--finetune",
+            "--episodes",
+            "2",
+            "--min-buffer-size",
+            "10000",
+            "--lr",
+            "1e-4",
+            "--lr-min",
+            "3e-5",
+            "--lr-schedule",
+            "cosine",
+            "--eps-start",
+            "0.015",
+            "--eps-end",
+            "0.01",
+            "--eval-every",
+            "2",
+            "--eval-games",
+            "2",
+            "--device",
+            "cpu",
+            "--run-name",
+            "ft_warmup_gate",
+        ]
+    )
+    assert gated["last_episode"] == 7
+    assert gated["warmup_completed"] is False
+    assert gated["update_steps"] == base_updates
+
+    # Reachable warm-up + overrides check
+    ft = main(
+        [
+            "--config",
+            str(cfg_9),
+            "--resume",
+            str(base_ckpt),
+            "--finetune",
+            "--episodes",
+            "10",
+            "--min-buffer-size",
+            "8",
+            "--lr",
+            "1e-4",
+            "--lr-min",
+            "3e-5",
+            "--lr-schedule",
+            "cosine",
+            "--eps-start",
+            "0.015",
+            "--eps-end",
+            "0.01",
+            "--eps-decay-episodes",
+            "8",
+            "--eval-every",
+            "5",
+            "--eval-games",
+            "2",
+            "--device",
+            "cpu",
+            "--run-name",
+            "ft_9x9",
+        ]
+    )
+    assert ft["last_episode"] == 15
+    assert ft["warmup_completed"] is True
+    assert ft["update_steps"] > base_updates
+    assert ft["best_win_rate"] >= base_summary["best_win_rate"]
+
+    with ft["csv_path"].open("r", encoding="utf-8", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    assert [int(r["episode"]) for r in rows] == [10, 15]
+    assert float(rows[0]["epsilon"]) <= 0.015
+    assert float(rows[-1]["epsilon"]) == pytest.approx(0.01)
+    assert float(rows[0]["lr"]) <= 1.0e-4 + 1e-12
+    assert 3.0e-5 - 1e-12 <= float(rows[-1]["lr"]) < float(rows[0]["lr"])
+
+
+def test_evaluate_cli_pt_checkpoint_and_zero_shot_boards(tmp_path: Path) -> None:
+    from src.agent import DDQNAgent
+    from src.evaluate import main as eval_main
+
+    agent = DDQNAgent(in_channels=11, hidden_channels=16, num_layers=2, device="cpu")
+    ckpt = tmp_path / "tiny_9x9.pt"
+    agent.save_checkpoint(ckpt, metadata={"episode": 12})
+
+    results = eval_main(
+        [
+            "--agent",
+            str(ckpt),
+            "--boards",
+            "6x6",
+            "9x9",
+            "--games",
+            "4",
+            "--seed",
+            "42",
+            "--device",
+            "cpu",
+        ]
+    )
+    assert [r["board"] for r in results] == ["6x6", "9x9"]
+    for res in results:
+        assert res["games"] == 4
+        assert math.isfinite(res["win_rate"])
+        assert math.isfinite(res["mean_safe_cleared_pct"])
+        assert math.isfinite(res["frontier_click_ratio"])

@@ -39,6 +39,8 @@ _REQUIRED_CONFIG_SECTIONS: tuple[str, ...] = (
     "logging",
 )
 
+_VALID_LR_SCHEDULES: tuple[str, ...] = ("plateau", "cosine")
+
 
 def load_config(config_path: str | Path) -> dict[str, Any]:
     """Load and validate a YAML training configuration file."""
@@ -102,6 +104,41 @@ def _seed_torch(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
+def _build_scheduler(
+    optimizer: torch.optim.Optimizer,
+    lr_schedule: str,
+    lr_factor: float,
+    lr_patience: int,
+    lr_min: float,
+    cosine_t_max: int,
+) -> Any:
+    if lr_schedule == "plateau":
+        return torch.optim.lr_scheduler.ReduceLROnPlateau(
+            optimizer,
+            mode="max",
+            factor=lr_factor,
+            patience=lr_patience,
+            min_lr=lr_min,
+        )
+    if lr_schedule == "cosine":
+        return torch.optim.lr_scheduler.CosineAnnealingLR(
+            optimizer,
+            T_max=max(1, int(cosine_t_max)),
+            eta_min=lr_min,
+        )
+    raise ValueError(
+        f"Unsupported lr_schedule {lr_schedule!r}; expected one of {_VALID_LR_SCHEDULES}"
+    )
+
+
+def _scheduler_matches_state(lr_schedule: str, state: dict[str, Any]) -> bool:
+    if lr_schedule == "plateau":
+        return "patience" in state and "best" in state
+    if lr_schedule == "cosine":
+        return "T_max" in state and "eta_min" in state
+    return False
+
+
 def train(
     config: dict[str, Any],
     *,
@@ -109,6 +146,9 @@ def train(
     device: str = "auto",
     init_from: str | Path | None = None,
     resume: str | Path | None = None,
+    finetune: bool | None = None,
+    override_lr: bool = False,
+    extra_episodes: int | None = None,
 ) -> dict[str, Any]:
     """Run headless DDQN training and return a summary of outputs and metrics."""
     if init_from is not None and resume is not None:
@@ -129,7 +169,7 @@ def train(
     hidden_channels = int(model_cfg.get("hidden_channels", 128))
     num_layers = int(model_cfg.get("num_layers", 5))
 
-    target_episodes = int(train_cfg["episodes"])
+    configured_episodes = int(train_cfg["episodes"])
     seed = int(train_cfg.get("seed", 42))
     batch_size = int(train_cfg.get("batch_size", 128))
     buffer_size = int(train_cfg.get("buffer_size", 100_000))
@@ -138,18 +178,25 @@ def train(
     gamma = float(train_cfg.get("gamma", 0.15))
     lr = float(train_cfg.get("lr", 1e-3))
     lr_min = float(train_cfg.get("lr_min", 1e-4))
+    lr_schedule = str(train_cfg.get("lr_schedule", "plateau")).lower()
+    if lr_schedule not in _VALID_LR_SCHEDULES:
+        raise ValueError(
+            f"Unsupported lr_schedule {lr_schedule!r}; expected one of {_VALID_LR_SCHEDULES}"
+        )
     lr_patience = int(train_cfg.get("lr_patience", 5))
     lr_factor = float(train_cfg.get("lr_factor", 0.5))
+    lr_gate_on_eps_floor = bool(train_cfg.get("lr_gate_on_eps_floor", True))
     tau = float(train_cfg.get("tau", 0.005))
     hard_sync_raw = train_cfg.get("hard_sync_every", None)
     hard_sync_every = int(hard_sync_raw) if hard_sync_raw is not None else None
     eps_start = float(train_cfg.get("eps_start", 1.0))
     eps_end = float(train_cfg.get("eps_end", 0.01))
-    eps_decay_episodes = int(train_cfg.get("eps_decay_episodes", max(1, target_episodes)))
+    eps_decay_episodes = int(train_cfg.get("eps_decay_episodes", max(1, configured_episodes)))
     grad_clip = float(train_cfg.get("grad_clip", 1.0))
+    is_finetune = bool(train_cfg.get("finetune", False)) if finetune is None else bool(finetune)
 
     eval_every = int(eval_cfg.get("eval_every", 500))
-    eval_games = int(eval_cfg.get("eval_games", 200))
+    eval_games = int(eval_cfg.get("eval_games", 500))
     eval_seed = int(eval_cfg.get("eval_seed", 42))
 
     checkpoint_dir = Path(ckpt_cfg.get("dir", "checkpoints"))
@@ -176,19 +223,13 @@ def train(
         hard_sync_every=hard_sync_every,
         device=device,
     )
-    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
-        agent.optimizer,
-        mode="max",
-        factor=lr_factor,
-        patience=lr_patience,
-        min_lr=lr_min,
-    )
 
     start_episode = 0
     total_steps = 0
     best_win_rate = -1.0
     elapsed_offset = 0.0
     current_epsilon = float(eps_start)
+    loaded_scheduler_state: dict[str, Any] | None = None
 
     if init_from is not None:
         agent.load_checkpoint(init_from, weights_only=True)
@@ -198,18 +239,56 @@ def train(
         total_steps = int(loaded_meta.get("total_steps", 0))
         best_win_rate = float(loaded_meta.get("best_win_rate", -1.0))
         elapsed_offset = float(loaded_meta.get("elapsed_sec", 0.0))
-        current_epsilon = float(
-            loaded_meta.get(
-                "epsilon",
-                compute_epsilon(max(1, start_episode), eps_start, eps_end, eps_decay_episodes),
-            )
-        )
-        if "scheduler_state_dict" in loaded_meta:
-            scheduler.load_state_dict(loaded_meta["scheduler_state_dict"])
-        if run_name is None and "run_name" in loaded_meta:
-            run_name = str(loaded_meta["run_name"])
 
-    resolved_run_name = run_name or f"ddqn_{rows}x{cols}_{time.strftime('%Y%m%d_%H%M%S')}"
+        if is_finetune or override_lr:
+            for pg in agent.optimizer.param_groups:
+                pg["lr"] = lr
+                pg["initial_lr"] = lr
+        else:
+            agent.lr = float(agent.optimizer.param_groups[0]["lr"])
+
+        if is_finetune:
+            current_epsilon = float(eps_start)
+        else:
+            current_epsilon = float(
+                loaded_meta.get(
+                    "epsilon",
+                    compute_epsilon(max(1, start_episode), eps_start, eps_end, eps_decay_episodes),
+                )
+            )
+            if not override_lr and isinstance(loaded_meta.get("scheduler_state_dict"), dict):
+                loaded_scheduler_state = loaded_meta["scheduler_state_dict"]
+            if run_name is None and "run_name" in loaded_meta:
+                run_name = str(loaded_meta["run_name"])
+
+    if resume is not None and is_finetune:
+        run_episodes = int(extra_episodes) if extra_episodes is not None else configured_episodes
+        target_episodes = start_episode + max(0, run_episodes)
+    elif resume is not None and extra_episodes is not None:
+        target_episodes = start_episode + max(0, int(extra_episodes))
+    elif extra_episodes is not None:
+        target_episodes = max(0, int(extra_episodes))
+    else:
+        target_episodes = configured_episodes
+
+    cosine_t_max = max(1, target_episodes - start_episode)
+    scheduler = _build_scheduler(
+        agent.optimizer,
+        lr_schedule=lr_schedule,
+        lr_factor=lr_factor,
+        lr_patience=lr_patience,
+        lr_min=lr_min,
+        cosine_t_max=cosine_t_max,
+    )
+    if loaded_scheduler_state is not None and _scheduler_matches_state(
+        lr_schedule, loaded_scheduler_state
+    ):
+        scheduler.load_state_dict(loaded_scheduler_state)
+
+    default_prefix = "finetune" if (resume is not None and is_finetune) else "ddqn"
+    resolved_run_name = (
+        run_name or f"{default_prefix}_{rows}x{cols}_{time.strftime('%Y%m%d_%H%M%S')}"
+    )
 
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     csv_dir.mkdir(parents=True, exist_ok=True)
@@ -240,6 +319,8 @@ def train(
             "total_steps": int(steps_count),
             "epsilon": float(eps_val),
             "lr": float(lr_val),
+            "lr_schedule": lr_schedule,
+            "finetune": bool(is_finetune),
             "best_win_rate": float(best_wr),
             "elapsed_sec": float(elapsed_val),
             "board": {"rows": rows, "cols": cols, "num_mines": num_mines},
@@ -252,6 +333,7 @@ def train(
     start_time = time.perf_counter()
     last_episode = start_episode
     warmup_threshold = max(min_buffer_size, batch_size)
+    warmup_completed = len(buffer) >= warmup_threshold
     window_losses: list[float] = []
     window_mean_qs: list[float] = []
     last_eval_metrics: dict[str, Any] | None = None
@@ -259,7 +341,9 @@ def train(
 
     try:
         for episode in range(start_episode + 1, target_episodes + 1):
-            current_epsilon = compute_epsilon(episode, eps_start, eps_end, eps_decay_episodes)
+            rel_episode = episode - start_episode
+            eps_episode = rel_episode if (resume is not None and is_finetune) else episode
+            current_epsilon = compute_epsilon(eps_episode, eps_start, eps_end, eps_decay_episodes)
             obs, info = env.reset(seed=seed + episode)
             state_board = info["board"]
             done = False
@@ -279,17 +363,28 @@ def train(
                 ep_steps += 1
                 ep_reward += float(reward)
 
-                if len(buffer) >= warmup_threshold and (total_steps % train_every == 0):
-                    batch = buffer.sample(batch_size=batch_size, rng=sample_rng, augment=True)
-                    stats = agent.update(batch)
-                    window_losses.append(stats["loss"])
-                    window_mean_qs.append(stats["mean_q"])
+                if len(buffer) >= warmup_threshold:
+                    if not warmup_completed:
+                        warmup_completed = True
+                        print(
+                            f"[{resolved_run_name}] Replay buffer warm-up complete "
+                            f"({len(buffer)} transitions at ep {episode}); starting gradient updates.",
+                            flush=True,
+                        )
+                    if total_steps % train_every == 0:
+                        batch = buffer.sample(batch_size=batch_size, rng=sample_rng, augment=True)
+                        stats = agent.update(batch)
+                        window_losses.append(stats["loss"])
+                        window_mean_qs.append(stats["mean_q"])
 
                 obs = next_obs
                 info = next_info
                 state_board = next_board
 
             last_episode = episode
+
+            if lr_schedule == "cosine" and warmup_completed and scheduler.last_epoch < cosine_t_max:
+                scheduler.step()
 
             if writer is not None and (
                 episode % tb_ep_interval == 0 or episode == target_episodes
@@ -301,7 +396,8 @@ def train(
                 writer.add_scalar("train/episode_steps", ep_steps, episode)
                 writer.add_scalar("train/buffer_size", len(buffer), episode)
 
-            should_eval = (eval_every > 0 and episode % eval_every == 0) or (
+            cadence_ep = rel_episode if (resume is not None and is_finetune) else episode
+            should_eval = (eval_every > 0 and cadence_ep % eval_every == 0) or (
                 episode == target_episodes
             )
             if should_eval:
@@ -328,7 +424,9 @@ def train(
                 eval_safe_pct = float(eval_metrics["mean_safe_cleared_pct"])
                 eval_frontier = float(eval_metrics["frontier_click_ratio"])
 
-                scheduler.step(eval_win_rate)
+                if lr_schedule == "plateau" and warmup_completed:
+                    if (not lr_gate_on_eps_floor) or (current_epsilon <= eps_end + 1e-9):
+                        scheduler.step(eval_win_rate)
 
                 if eval_win_rate > best_win_rate:
                     best_win_rate = eval_win_rate
@@ -378,10 +476,11 @@ def train(
                     f"Steps {total_steps} | Eps {current_epsilon:.3f} | LR {current_lr:.2e} | "
                     f"Loss {mean_loss:.4f} | MeanQ {mean_q:.3f} | "
                     f"Win {eval_win_rate:.2f}% | Safe {eval_safe_pct:.2f}% | "
-                    f"Frontier {eval_frontier:.2f}% | {elapsed_sec:.1f}s"
+                    f"Frontier {eval_frontier:.2f}% | {elapsed_sec:.1f}s",
+                    flush=True,
                 )
 
-            if checkpoint_every > 0 and episode % checkpoint_every == 0:
+            if checkpoint_every > 0 and cadence_ep % checkpoint_every == 0:
                 elapsed_sec = elapsed_offset + (time.perf_counter() - start_time)
                 current_lr = float(agent.optimizer.param_groups[0]["lr"])
                 ep_ckpt_path = checkpoint_dir / f"{resolved_run_name}_ep_{episode:06d}.pt"
@@ -421,6 +520,8 @@ def train(
         "device": str(agent.device),
         "last_episode": last_episode,
         "total_steps": total_steps,
+        "update_steps": agent.update_steps,
+        "warmup_completed": warmup_completed,
         "best_win_rate": best_win_rate,
         "latest_checkpoint": latest_ckpt_path,
         "best_checkpoint": best_ckpt_path if best_ckpt_path.is_file() else None,
@@ -443,7 +544,13 @@ def _build_parser() -> argparse.ArgumentParser:
         "--episodes",
         type=int,
         default=None,
-        help="Override total target episodes from YAML.",
+        help="Override target episodes (total episodes, or additional episodes with --finetune).",
+    )
+    parser.add_argument(
+        "--extra-episodes",
+        type=int,
+        default=None,
+        help="Run N additional episodes beyond a resumed checkpoint's episode.",
     )
     parser.add_argument(
         "--init-from",
@@ -453,7 +560,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--resume",
         default=None,
-        help="Full .pt checkpoint path to resume an interrupted training run.",
+        help="Full .pt checkpoint path to resume or fine-tune from.",
+    )
+    parser.add_argument(
+        "--finetune",
+        action="store_true",
+        help="Reset LR/scheduler/epsilon for fine-tuning when resuming a checkpoint.",
     )
     parser.add_argument(
         "--device",
@@ -471,6 +583,50 @@ def _build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="Override RNG seed from YAML.",
+    )
+    parser.add_argument(
+        "--lr",
+        type=float,
+        default=None,
+        help="Override starting learning rate from YAML.",
+    )
+    parser.add_argument(
+        "--lr-min",
+        type=float,
+        default=None,
+        help="Override minimum learning rate from YAML.",
+    )
+    parser.add_argument(
+        "--lr-schedule",
+        default=None,
+        choices=list(_VALID_LR_SCHEDULES),
+        help="Override LR scheduler ('plateau' or 'cosine').",
+    )
+    parser.add_argument(
+        "--eps-start",
+        type=float,
+        default=None,
+        help="Override starting epsilon from YAML.",
+    )
+    parser.add_argument(
+        "--eps-end",
+        type=float,
+        default=None,
+        help="Override final epsilon floor from YAML.",
+    )
+    parser.add_argument(
+        "--eps-decay-episodes",
+        type=int,
+        default=None,
+        help="Override epsilon decay episode horizon from YAML.",
+    )
+    parser.add_argument(
+        "--min-buffer-size",
+        "--warmup-steps",
+        dest="min_buffer_size",
+        type=int,
+        default=None,
+        help="Override replay buffer warm-up transitions before gradient updates.",
     )
     parser.add_argument(
         "--eval-every",
@@ -514,12 +670,29 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
 
     if args.init_from is not None and args.resume is not None:
         parser.error("--init-from and --resume are mutually exclusive.")
+    if args.finetune and args.resume is None:
+        parser.error("--finetune requires --resume <checkpoint_path>.")
 
     config = load_config(args.config)
+    train_cfg = config["training"]
     if args.episodes is not None:
-        config["training"]["episodes"] = int(args.episodes)
+        train_cfg["episodes"] = int(args.episodes)
     if args.seed is not None:
-        config["training"]["seed"] = int(args.seed)
+        train_cfg["seed"] = int(args.seed)
+    if args.lr is not None:
+        train_cfg["lr"] = float(args.lr)
+    if args.lr_min is not None:
+        train_cfg["lr_min"] = float(args.lr_min)
+    if args.lr_schedule is not None:
+        train_cfg["lr_schedule"] = str(args.lr_schedule)
+    if args.eps_start is not None:
+        train_cfg["eps_start"] = float(args.eps_start)
+    if args.eps_end is not None:
+        train_cfg["eps_end"] = float(args.eps_end)
+    if args.eps_decay_episodes is not None:
+        train_cfg["eps_decay_episodes"] = int(args.eps_decay_episodes)
+    if args.min_buffer_size is not None:
+        train_cfg["min_buffer_size"] = int(args.min_buffer_size)
     if args.eval_every is not None:
         config["evaluation"]["eval_every"] = int(args.eval_every)
     if args.eval_games is not None:
@@ -533,12 +706,16 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
     if args.tb_dir is not None:
         config["logging"]["tensorboard_dir"] = str(args.tb_dir)
 
+    override_lr = any(v is not None for v in (args.lr, args.lr_min, args.lr_schedule))
     return train(
         config,
         run_name=args.run_name,
         device=args.device,
         init_from=args.init_from,
         resume=args.resume,
+        finetune=True if args.finetune else None,
+        override_lr=override_lr,
+        extra_episodes=args.extra_episodes,
     )
 
 
