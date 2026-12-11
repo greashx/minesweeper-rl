@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import subprocess
 import sys
 
 from gymnasium.utils.env_checker import check_env
@@ -23,7 +24,14 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_torch_not_imported_in_phase_1() -> None:
-    assert "torch" not in sys.modules
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, src.env, src.evaluate; assert 'torch' not in sys.modules",
+        ],
+        check=True,
+    )
 
 
 def test_yaml_configs_load_valid_types() -> None:

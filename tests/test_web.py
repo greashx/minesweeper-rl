@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import subprocess
 import sys
 
 from fastapi.testclient import TestClient
@@ -50,7 +51,14 @@ def _assert_valid_payload(payload: dict, expected_rows: int, expected_cols: int)
 
 
 def test_torch_not_imported_in_phase_1_5() -> None:
-    assert "torch" not in sys.modules
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, src.web.game_session, src.web.server; assert 'torch' not in sys.modules",
+        ],
+        check=True,
+    )
 
 
 def test_index_static_and_checkpoints_routes(tmp_path: Path) -> None:

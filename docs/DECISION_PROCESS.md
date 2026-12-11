@@ -58,6 +58,15 @@
 - **Rationale:** `MinesweeperEnv` caches neighbor mine counts in `_neighbor_counts` rather than recomputing them on each `step()`, so restoring `board` and `mines` without recomputing `_neighbor_counts` would corrupt clues and BFS cascades after Undo or Find-Loss. A `create_app` factory enables isolated `TestClient` tests with temporary `checkpoints/` folders while preserving `uvicorn src.web.server:app`, and a `threading.Lock` prevents concurrent UI requests from racing on `GameSession`.
 - **Alternatives Considered:** Rebuilding `MinesweeperEnv` from action replay on every undo (rejected: slower and fails if RNG state diverges); global module-only app state without a factory (rejected: couples tests to the repo's `checkpoints/` folder).
 
+## ADR-009: Vectorized $D_4$ Batch Encoding, All-Masked Target Guard, Atomic Checkpoints, and Subprocess Import Tests
+- **Phase:** Phase 2 (FCN & Masked Double DQN Core)
+- **Decision:**
+  1. Implement `encode_boards_batch` directly over `(B, H, W)` NumPy batches and apply $D_4$ dihedral transforms in vectorized symmetry-index buckets (`sym_ids` over 8 transforms for square boards, 4 for rectangular boards) rather than looping per transition.
+  2. Guard `DDQNAgent.compute_targets` with `(1.0 - dones) * next_masks.any(dim=1)` so terminal or zero-valid-tile next states never bootstrap `-1e9` masked values, and write `.pt` checkpoints atomically via a `.tmp` file + `os.replace`.
+  3. Run the `torch`-free import isolation assertions in `tests/test_env.py` and `tests/test_web.py` inside clean Python subprocesses (`subprocess.run([sys.executable, "-c", ...])`) instead of checking `sys.modules` in the shared pytest process.
+- **Rationale:** Bucketed $D_4$ + vectorized batch encoding keeps `ReplayBuffer.sample(128)` fast on CPU while staying bit-for-bit identical to `encode_board()`. Guarding all-masked `next_masks` prevents `-1e9` leakage if a caller passes a terminal/full-board transition with `done=False`, and atomic `.pt` replacement protects Phase 4 live hot-reloading from partial reads. Finally, running `pytest tests/` in one process imports `torch` during `tests/test_agent.py` collection, which previously polluted `sys.modules` for Phase 1/1.5 isolation checks; subprocess checks preserve the strict decoupling invariant truthfully.
+- **Alternatives Considered:** Per-sample Python loops calling `encode_board()` (rejected: ~10–20× slower for batch size 128); skipping `sys.modules` `torch` checks once PyTorch is installed (rejected: weakens regression protection for keeping `src/env/` and Phase 1.5 `src/web/` PyTorch-free).
+
 ---
 
 ## Template for New Decisions

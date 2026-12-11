@@ -16,7 +16,7 @@ flowchart LR
         SOLV --> EVAL
     end
 
-    subgraph TrainingProcess["Headless Training (Phases 2–3 — Planned)"]
+    subgraph TrainingProcess["Headless Training (Phase 2 Agent — Implemented; Phase 3 Train Loop Planned)"]
         NET["src/agent/network.py\nMinesweeperFCN"]
         BUF["src/agent/replay_buffer.py\nint8 Ring Buffer + D4"]
         AGT["src/agent/ddqn_agent.py\nDDQNAgent"]
@@ -88,6 +88,19 @@ flowchart LR
 - Zero-build vanilla `index.html`, `style.css`, and `app.js` styled in classic Windows 95 aesthetics (beveled `#c0c0c0` window, LED mine/step counters, smiley reset button, classic clue colors, adaptive tile sizing for `6×6` through `16×30`).
 - Interactive controls: Play/Pause + Speed slider (`1–20` moves/sec), Step Forward (`→`), Undo (`←`), New Game (`N`), Find Next Loss (`L`), Q-Value Heatmap (`H`), X-Ray Mines (`X`), Top-3 badges, client-side right-click visual flags (`🚩`), hover Q-value tooltips, fatal click callout, and keyboard shortcuts (`Space`, `ArrowRight`, `ArrowLeft`, `X`, `H`, `L`, `N`, ignored when focus is in `<input>`/`<select>`).
 
+### `src/agent/` *(Phase 2 — Complete)*
+- **`src/agent/network.py` (`MinesweeperFCN(nn.Module)`)**:
+  - Board-size-invariant Fully Convolutional Q-Network (`in_channels=11`, `hidden_channels=128`, `num_layers=5`): `num_layers` blocks of `Conv2d(3×3, padding=1)` + `ReLU(inplace=True)` (no pooling, no BatchNorm) followed by a `Conv2d(1×1)` head, returning flattened `(B, H * W)` Q-values. Uses Kaiming normal initialization (`relu` for trunk, `linear` for head) and zero biases.
+- **`src/agent/replay_buffer.py` (`ReplayBuffer` & $D_4$ utilities)**:
+  - Preallocated `int8` ring buffer (`capacity=100_000`) storing `states` (`(C, H, W)` `int8`), `next_states` (`(C, H, W)` `int8`), `actions` (`int32`), `rewards` (`float32`), and `dones` (`bool_`).
+  - `encode_boards_batch(boards)` vectorizes `(B, H, W)` → `(B, 11, H, W)` `float32` on batch fetch, matching `encode_board()` bit-for-bit.
+  - `apply_d4_board` & `transform_d4_action` apply joint $D_4$ dihedral symmetries (`k ∈ {0, 1, 2, 3} × flip ∈ {False, True}` for `H == W`; `k ∈ {0, 2} × flip ∈ {False, True}` for `H != W`) and compute `next_masks = (next_states == -1).reshape(B, H * W)`.
+- **`src/agent/ddqn_agent.py` (`DDQNAgent` & `resolve_device`)**:
+  - Resolves `"auto"` to `cuda` when available, otherwise `cpu`; wraps `online_net` and frozen `target_net` (`MinesweeperFCN`), `Adam(lr=1e-3)`, `SmoothL1Loss()`, `gamma=0.15`, `tau=0.005`, `grad_clip=1.0`, and optional `hard_sync_every`.
+  - `select_action(obs, action_mask, epsilon, rng)` enforces strict valid-action masking (`-1e9` on invalid tiles, uniform draw over `np.flatnonzero(action_mask)` when exploring); `predict_q_values(obs, action_mask=None)` returns raw `(H * W,)` CPU `float32` Q-values under `torch.no_grad()`.
+  - `update(batch)` computes masked Double DQN targets (`online_net` argmax masked with `-1e9`, evaluated by `target_net`, zeroing bootstrap on both `done=1` and all-masked `next_masks` states), clips gradients, and performs Polyak soft sync (or periodic hard sync).
+  - `save_checkpoint(path, metadata)` writes atomically via `.tmp` + `os.replace`; `load_checkpoint(path, weights_only=...)` supports both `--init-from` (`weights_only=True`, loading `model_state_dict` into both nets with fresh optimizer/steps) and `--resume` (`weights_only=False`).
+
 ---
 
 ## 3. Planned Components (Upcoming Phases)
@@ -95,9 +108,6 @@ flowchart LR
 | Component | Target Phase | Key Contract / Boundary |
 |---|---|---|
 | `src/web/game_session.py` (`.pt` loader) | Phase 4 | Implement `load_checkpoint_evaluator` with `MinesweeperFCN` under `torch.no_grad()` on CPU (`map_location="cpu"`) and `(path, mtime)` cache |
-| `src/agent/network.py` | Phase 2 | `MinesweeperFCN`: 5× `Conv2d(128, 3×3, pad=1)` + `ReLU`, `Conv2d(128, 1, 1×1)` → `(B, H*W)` (no pooling, no BatchNorm; board-size invariant) |
-| `src/agent/replay_buffer.py` | Phase 2 | `int8` ring buffer (`100k`), on-the-fly `encode_board`, joint $D_4$ dihedral symmetry augmentation |
-| `src/agent/ddqn_agent.py` | Phase 2 | Masked $\epsilon$-greedy & Double DQN target (`-1e9` masking), `SmoothL1Loss`, Adam + grad clip `1.0`, soft sync ($\tau=0.005$), portable `.pt` checkpoints |
 | `src/train.py` | Phase 3 | Headless training loop, `--init-from` (weights-only) & `--resume` (full state), auto CUDA/CPU, CSV (`logs/`) + TensorBoard (`runs/`) |
 
 ---
@@ -110,5 +120,12 @@ flowchart LR
 ### Web Debugger Unified JSON Payload *(Phase 1.5 — Implemented)*
 - Fields: `rows`, `cols`, `mines_total`, `step`, `status`, `reward`, `model`, `board` (`rows×cols` int), `mines` (`rows×cols` `0`/`1`), `q_values` (`rows×cols` `float | None`), `action_mask` (`rows×cols` `0`/`1`), `last_action`, `fatal_action`, `top_k` (up to 3 `{row, col, q_value}`), `metrics` (`safe_cleared`, `safe_total`), `can_undo`. `/api/find-loss` additionally returns `found_loss` and `episodes_searched`.
 
-### Checkpoint Schema *(Phase 2+)*
-- `.pt` dict saved by `DDQNAgent.save_checkpoint`: `model_state_dict`, `target_state_dict`, `optimizer_state_dict`, `config` (`in_channels`, `hidden_channels`, `num_layers`), and `metadata` (`episode`, `total_steps`, `epsilon`, `best_win_rate`).
+### Checkpoint Schema *(Phase 2 — Implemented)*
+- `.pt` dict saved atomically by `DDQNAgent.save_checkpoint`:
+  - `model_state_dict`: `online_net` weights
+  - `target_state_dict`: `target_net` weights
+  - `optimizer_state_dict`: `Adam` optimizer state
+  - `config`: `{"in_channels": int, "hidden_channels": int, "num_layers": int}`
+  - `hyperparams`: `{"lr": float, "gamma": float, "tau": float, "grad_clip": float, "hard_sync_every": int | None}`
+  - `update_steps`: `int`
+  - `metadata`: `dict` (e.g., `episode`, `total_steps`, `epsilon`, `best_win_rate`)
