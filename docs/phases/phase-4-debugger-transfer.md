@@ -1,7 +1,7 @@
 # Phase 4 — Checkpoint Debugger Integration & Zero-Shot Transfer
 
 **Prerequisites:** Phase 1.5, Phase 2, and Phase 3 complete (at least one smoke `.pt` checkpoint in `checkpoints/`).  
-**Reference:** See [SPEC.md](../../SPEC.md) Sections 4.3 and 5.
+**Required Reading:** [SPEC.md](../../SPEC.md) Sections 4.3 and 5, [ARCHITECTURE.md](../ARCHITECTURE.md), and [DECISION_PROCESS.md](../DECISION_PROCESS.md).
 
 ---
 
@@ -50,6 +50,8 @@ Wire saved `.pt` checkpoints into both the **FastAPI Win95 Live Web Debugger** (
    - Select a `.pt` checkpoint from the dropdown.
    - Verify Q-value heatmap (`H`), exact hover tooltips, Top-3 highlights, X-Ray (`X`), Human+Hint live Q-recomputation, right-click visual flags, Find Next Loss (`L`), and zero-shot board resizing (`6×6` → `9×9` → `16×16` → `16×30`).
 
-**Before finishing this phase:**
-1. Update the status table in `docs/README.md` (`Phase 4` → `[x]`).
-2. Commit and push to `origin main`.
+**Before finishing this phase (mandatory exit gate):**
+1. Update [docs/ARCHITECTURE.md](../ARCHITECTURE.md) to reflect final `.pt` checkpoint hot-reloading, zero-shot evaluation flow, and mark all components complete.
+2. Record any final integration decisions, failure-mode findings, or trade-offs as a new ADR in [docs/DECISION_PROCESS.md](../DECISION_PROCESS.md).
+3. Update the status table in [docs/README.md](../README.md) (`Phase 4` → `[x]`).
+4. Commit and push to `origin main`.

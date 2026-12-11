@@ -1,7 +1,7 @@
 # Phase 3 — Headless Training Loop, Dual Logging & Smoke Test
 
 **Prerequisites:** Phase 2 complete (`MinesweeperFCN`, `ReplayBuffer`, `DDQNAgent`, `tests/test_agent.py` passing).  
-**Reference:** See [SPEC.md](../../SPEC.md) Sections 1, 2, and 4.2.
+**Required Reading:** [SPEC.md](../../SPEC.md) Sections 1, 2, and 4.2, [ARCHITECTURE.md](../ARCHITECTURE.md), and [DECISION_PROCESS.md](../DECISION_PROCESS.md).
 
 ---
 
@@ -69,6 +69,8 @@ Core features:
 
 *(Note: Full `6×6` convergence to ≥75% win rate and `9×9` training can be run on your external GPU / Colab using the exact same `python -m src.train --config configs/board_9x9.yaml` command, dropping the resulting `.pt` checkpoint into `checkpoints/`.)*
 
-**Before finishing this phase:**
-1. Update the status table in `docs/README.md` (`Phase 3` → `[x]`).
-2. Commit and push to `origin main`.
+**Before finishing this phase (mandatory exit gate):**
+1. Update [docs/ARCHITECTURE.md](../ARCHITECTURE.md) with `src/train.py`, logging directory schemas (`logs/`, `runs/`), and checkpoint naming/lifecycle.
+2. Record any non-trivial training/scheduling/logging decisions or trade-offs as a new ADR in [docs/DECISION_PROCESS.md](../DECISION_PROCESS.md).
+3. Update the status table in [docs/README.md](../README.md) (`Phase 3` → `[x]`).
+4. Commit and push to `origin main`.

@@ -1,7 +1,7 @@
 # Phase 1.5 — Minimal Live Web Debugger (Win95 Retro UI + Baselines)
 
 **Prerequisites:** Phase 1 complete (`MinesweeperEnv`, `solvers.py`, `tests/test_env.py` passing).  
-**Reference:** See [SPEC.md](../../SPEC.md) Section 4.3. Do **not** require PyTorch yet (leave a clean hook for `.pt` checkpoint loading in Phase 4).
+**Required Reading:** [SPEC.md](../../SPEC.md) Section 4.3, [ARCHITECTURE.md](../ARCHITECTURE.md), and [DECISION_PROCESS.md](../DECISION_PROCESS.md). Do **not** require PyTorch yet (leave a clean hook for `.pt` checkpoint loading in Phase 4).
 
 ---
 
@@ -107,6 +107,8 @@ Using `fastapi.testclient.TestClient`:
    ```
    Open `http://localhost:8000` and verify Win95 styling, Play/Pause, Undo, right-click flags, X-Ray, Heatmap, Find Next Loss, and keyboard shortcuts.
 
-**Before finishing this phase:**
-1. Update the status table in `docs/README.md` (`Phase 1.5` → `[x]`).
-2. Commit and push to `origin main`.
+**Before finishing this phase (mandatory exit gate):**
+1. Update [docs/ARCHITECTURE.md](../ARCHITECTURE.md) with the implemented `src/web/` modules, REST endpoints, and frontend structure.
+2. Record any non-trivial implementation decisions or trade-offs as a new ADR in [docs/DECISION_PROCESS.md](../DECISION_PROCESS.md).
+3. Update the status table in [docs/README.md](../README.md) (`Phase 1.5` → `[x]`).
+4. Commit and push to `origin main`.

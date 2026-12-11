@@ -2,11 +2,17 @@
 
 This project is split into **6 self-contained phase documents** so you can execute each phase in a separate chat without carrying over stale context.
 
+## Living Documentation (Maintained Every Phase)
+- [ARCHITECTURE.md](ARCHITECTURE.md) — Current system architecture, implemented modules, interfaces, and data contracts.
+- [DECISION_PROCESS.md](DECISION_PROCESS.md) — Architecture Decision Records (ADRs) capturing why key choices were made and alternatives considered.
+
+Every phase chat **must** read both files for context and update both files as part of its Exit Gate before committing.
+
 ## How to Use in a New Chat
 
 In a fresh chat, simply reference the phase file you want to execute:
 ```text
-@docs/phases/phase-1-env-baselines.md implement this phase and verify the exit gate
+@docs/phases/phase-1.5-web-debugger.md implement this phase and verify the exit gate
 ```
 
 Each phase document includes:
@@ -26,4 +32,4 @@ Each phase document includes:
 | **Phase 3** | [phase-3-training-loop.md](phases/phase-3-training-loop.md) | `src/train.py`, CSV + TensorBoard logging, `--init-from` / `--resume`, `6×6` smoke test | Smoke run saves valid `.pt`, CSV & TB logs; resume works | `[ ]` Pending |
 | **Phase 4** | [phase-4-debugger-transfer.md](phases/phase-4-debugger-transfer.md) | `.pt` checkpoint loading in web debugger & `evaluate.py`, zero-shot `16×16`/`16×30` eval | Full `pytest` + live Q-heatmap & Find-Loss verified | `[ ]` Pending |
 
-> **Update this table** (check off `[x]`) at the end of each phase before committing and pushing.
+> **At the end of every phase:** update `docs/ARCHITECTURE.md`, record any new ADRs in `docs/DECISION_PROCESS.md`, and check off `[x]` in the table above before committing and pushing.

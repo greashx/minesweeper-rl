@@ -1,7 +1,7 @@
 # Phase 2 — Fully Convolutional Network & Masked Double DQN Core
 
 **Prerequisites:** Phase 1 & Phase 1.5 complete and passing `pytest`.  
-**Reference:** See [SPEC.md](../../SPEC.md) Section 4.2.
+**Required Reading:** [SPEC.md](../../SPEC.md) Section 4.2, [ARCHITECTURE.md](../ARCHITECTURE.md), and [DECISION_PROCESS.md](../DECISION_PROCESS.md).
 
 ---
 
@@ -89,6 +89,8 @@ Verify:
 ```
 All tests in `test_env.py`, `test_web.py`, and `test_agent.py` must pass 100%.
 
-**Before finishing this phase:**
-1. Update the status table in `docs/README.md` (`Phase 2` → `[x]`).
-2. Commit and push to `origin main`.
+**Before finishing this phase (mandatory exit gate):**
+1. Update [docs/ARCHITECTURE.md](../ARCHITECTURE.md) with the implemented `src/agent/` modules, $D_4$ buffer layout, and `.pt` checkpoint schema.
+2. Record any non-trivial RL/implementation decisions or trade-offs as a new ADR in [docs/DECISION_PROCESS.md](../DECISION_PROCESS.md).
+3. Update the status table in [docs/README.md](../README.md) (`Phase 2` → `[x]`).
+4. Commit and push to `origin main`.

@@ -7,6 +7,8 @@ A **Fully Convolutional Double DQN (DDQN)** agent that learns to play Minesweepe
 Implementation is split into self-contained phase documents so each phase can be developed and verified independently:
 
 - [SPEC.md](SPEC.md) — Confirmed technical specification & architecture
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Living system architecture, module contracts & data schemas
+- [docs/DECISION_PROCESS.md](docs/DECISION_PROCESS.md) — Living Architecture Decision Records (ADRs) & trade-offs
 - [docs/README.md](docs/README.md) — Phase roadmap, exit gates, and multi-chat workflow
   - [Phase 0 — Bootstrap & Repo Setup](docs/phases/phase-0-bootstrap.md)
   - [Phase 1 — Headless Environment & Baselines](docs/phases/phase-1-env-baselines.md)
