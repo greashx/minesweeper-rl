@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Minesweeper RL — Live Web Debugger</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="desktop">
+    <main class="win95-window" role="application" aria-label="Minesweeper RL Debugger">
+      <!-- Title Bar -->
+      <header class="title-bar">
+        <div class="title-bar-left">
+          <span class="title-icon" aria-hidden="true">💣</span>
+          <span class="title-text">Minesweeper RL — Live Web Debugger</span>
+        </div>
+        <div class="title-bar-meta" id="title-model-badge">heuristic</div>
+      </header>
+
+      <!-- Top Control Toolbar -->
+      <section class="toolbar bevel-raised" aria-label="Debugger Controls">
+        <div class="toolbar-group">
+          <label class="field-label" for="model-select">Model:</label>
+          <select id="model-select" class="win95-input" title="Select solver or checkpoint">
+            <option value="heuristic">heuristic</option>
+            <option value="random">random</option>
+          </select>
+
+          <label class="field-label" for="preset-select">Board:</label>
+          <select id="preset-select" class="win95-input" title="Board preset (rows x cols / mines)">
+            <option value="6x6">6×6 / 5 mines</option>
+            <option value="9x9" selected>9×9 / 10 mines</option>
+            <option value="16x16">16×16 / 40 mines</option>
+            <option value="16x30">16×30 / 99 mines</option>
+          </select>
+
+          <label class="field-label" for="seed-input">Seed:</label>
+          <input
+            id="seed-input"
+            class="win95-input seed-input"
+            type="number"
+            placeholder="auto"
+            title="Optional deterministic RNG seed"
+          />
+        </div>
+
+        <div class="toolbar-divider" aria-hidden="true"></div>
+
+        <div class="toolbar-group">
+          <button id="btn-play" class="win95-btn" type="button" title="Play / Pause (Space)">
+            ▶ Play
+          </button>
+          <div class="speed-control" title="Auto-play speed (moves per second)">
+            <label class="field-label" for="speed-slider">Speed:</label>
+            <input id="speed-slider" type="range" min="1" max="20" value="4" />
+            <span id="speed-label" class="mono-readout">4/s</span>
+          </div>
+          <button id="btn-step" class="win95-btn" type="button" title="Step AI Forward (ArrowRight)">
+            Step →
+          </button>
+          <button id="btn-undo" class="win95-btn" type="button" title="Undo Move (ArrowLeft)">
+            ← Undo
+          </button>
+          <button id="btn-new" class="win95-btn" type="button" title="New Game (N)">
+            New (N)
+          </button>
+          <button id="btn-find-loss" class="win95-btn btn-accent" type="button" title="Find Next Loss (L)">
+            Find Loss (L)
+          </button>
+        </div>
+
+        <div class="toolbar-divider" aria-hidden="true"></div>
+
+        <div class="toolbar-group">
+          <button id="toggle-heatmap" class="win95-btn toggle-btn active" type="button" aria-pressed="true" title="Toggle Q-Value Heatmap (H)">
+            Heatmap (H)
+          </button>
+          <button id="toggle-xray" class="win95-btn toggle-btn" type="button" aria-pressed="false" title="Toggle X-Ray Mines (X)">
+            X-Ray (X)
+          </button>
+          <button id="toggle-top3" class="win95-btn toggle-btn active" type="button" aria-pressed="true" title="Toggle Top-3 Badges">
+            Top-3
+          </button>
+        </div>
+      </section>
+
+      <!-- Error / Notice Banner -->
+      <div id="status-banner" class="status-banner hidden" role="status" aria-live="polite"></div>
+
+      <!-- Main Content Split: Win95 Board + Diagnostic HUD -->
+      <div class="workspace">
+        <!-- Left: Classic Win95 Minesweeper Panel -->
+        <section class="board-shell bevel-raised" aria-label="Minesweeper Board">
+          <div class="led-header bevel-sunken">
+            <div id="led-mines" class="led-counter" title="Remaining mines minus visual flags">010</div>
+            <button id="smiley-btn" class="smiley-btn win95-btn" type="button" title="Reset Game (N)" aria-label="Reset Game">
+              🙂
+            </button>
+            <div id="led-steps" class="led-counter" title="Current step count">000</div>
+          </div>
+
+          <div id="board-viewport" class="board-viewport bevel-sunken">
+            <div id="board-grid" class="board-grid" role="grid" aria-label="Minesweeper Grid"></div>
+          </div>
+
+          <div class="board-legend">
+            <span>Left-click: Reveal</span>
+            <span>Right-click: Visual Flag 🚩</span>
+            <span id="flag-count-label">Flags: 0</span>
+          </div>
+        </section>
+
+        <!-- Right: Diagnostic HUD Panel -->
+        <aside class="hud-panel bevel-raised" aria-label="Diagnostic HUD">
+          <div class="hud-section">
+            <div class="hud-title">Session Diagnostics</div>
+            <div class="hud-grid bevel-sunken">
+              <div class="hud-row">
+                <span class="hud-key">Status</span>
+                <span id="hud-status" class="hud-val status-pill status-playing">PLAYING</span>
+              </div>
+              <div class="hud-row">
+                <span class="hud-key">Model</span>
+                <span id="hud-model" class="hud-val mono-readout">heuristic</span>
+              </div>
+              <div class="hud-row">
+                <span class="hud-key">Board</span>
+                <span id="hud-board" class="hud-val mono-readout">9×9 (10 mines)</span>
+              </div>
+              <div class="hud-row">
+                <span class="hud-key">Step</span>
+                <span id="hud-step" class="hud-val mono-readout">0</span>
+              </div>
+              <div class="hud-row">
+                <span class="hud-key">Last Reward</span>
+                <span id="hud-reward" class="hud-val mono-readout">+0.00</span>
+              </div>
+              <div class="hud-row">
+                <span class="hud-key">Last Action</span>
+                <span id="hud-last-action" class="hud-val mono-readout">—</span>
+              </div>
+              <div class="hud-row">
+                <span class="hud-key">Safe Cleared</span>
+                <span id="hud-safe" class="hud-val mono-readout">0 / 71</span>
+              </div>
+              <div class="progress-track bevel-sunken" aria-label="Safe tiles cleared progress">
+                <div id="hud-progress-bar" class="progress-fill" style="width: 0%;"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Fatal Click Callout -->
+          <div id="fatal-callout" class="fatal-callout bevel-sunken hidden" role="alert">
+            <div class="fatal-title">⚠ Fatal Click Preview (1 Move Before Loss)</div>
+            <div id="fatal-details" class="fatal-details"></div>
+          </div>
+
+          <!-- Top-3 Candidates Table -->
+          <div class="hud-section">
+            <div class="hud-title">Top-3 Candidate Moves</div>
+            <div class="bevel-sunken table-wrap">
+              <table class="top-k-table">
+                <thead>
+                  <tr>
+                    <th>Rank</th>
+                    <th>Cell (r, c)</th>
+                    <th>Score / Q</th>
+                  </tr>
+                </thead>
+                <tbody id="top-k-body">
+                  <tr>
+                    <td colspan="3" class="empty-cell">No candidates</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Keyboard Shortcuts -->
+          <div class="hud-section">
+            <div class="hud-title">Keyboard Shortcuts</div>
+            <div class="shortcuts-box bevel-sunken">
+              <div><kbd>Space</kbd> Play / Pause</div>
+              <div><kbd>→</kbd> Step AI</div>
+              <div><kbd>←</kbd> Undo</div>
+              <div><kbd>H</kbd> Heatmap</div>
+              <div><kbd>X</kbd> X-Ray Mines</div>
+              <div><kbd>L</kbd> Find Loss</div>
+              <div><kbd>N</kbd> New Game</div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <!-- Floating Hover Tooltip -->
+  <div id="tile-tooltip" class="tile-tooltip hidden" role="tooltip"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

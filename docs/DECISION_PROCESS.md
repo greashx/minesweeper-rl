@@ -48,6 +48,16 @@
 - **Decision:** Anchor `env/` as `/env/` in `.gitignore`.
 - **Rationale:** An unanchored `env/` pattern accidentally ignored the Python package `src/env/`. Anchoring to `/env/` ignores only a root-level virtual environment directory while keeping `src/env/` tracked in Git.
 
+## ADR-008: Phase 1.5 Pluggable Evaluator Hook, Exact Snapshot Restoration, and Thread-Safe App Factory
+- **Phase:** Phase 1.5 (Live Web Debugger)
+- **Decision:**
+  1. Introduce `ModelEvaluator(Protocol)`, `SolverEvaluator`, and a `load_checkpoint_evaluator(checkpoint_path)` stub raising `NotImplementedError` (or `FileNotFoundError`) so Phase 4 can drop in PyTorch `.pt` loading without touching session or API routes and Phase 1.5 keeps `torch` unimported.
+  2. Store immutable `GameSnapshot` deep copies (including `env_rng_state`) and explicitly call `env._compute_neighbor_counts()` whenever restoring a snapshot with `mines_placed=True` during `undo()` or `find_loss()`.
+  3. Expose `create_app(checkpoints_dir=...)` guarded by a `threading.Lock` around `GameSession` mutations, mapping `ValueError`/`FileNotFoundError`/`NotImplementedError` to HTTP `400`/`404`/`501`.
+  4. Ignore `graphify-out/` in `.gitignore` to keep local AST knowledge-graph outputs untracked.
+- **Rationale:** `MinesweeperEnv` caches neighbor mine counts in `_neighbor_counts` rather than recomputing them on each `step()`, so restoring `board` and `mines` without recomputing `_neighbor_counts` would corrupt clues and BFS cascades after Undo or Find-Loss. A `create_app` factory enables isolated `TestClient` tests with temporary `checkpoints/` folders while preserving `uvicorn src.web.server:app`, and a `threading.Lock` prevents concurrent UI requests from racing on `GameSession`.
+- **Alternatives Considered:** Rebuilding `MinesweeperEnv` from action replay on every undo (rejected: slower and fails if RNG state diverges); global module-only app state without a factory (rejected: couples tests to the repo's `checkpoints/` folder).
+
 ---
 
 ## Template for New Decisions

@@ -30,3 +30,6 @@ runs/
 Thumbs.db
 .vscode/
 .idea/
+
+# Knowledge graph
+graphify-out/
