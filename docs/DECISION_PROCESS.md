@@ -67,6 +67,15 @@
 - **Rationale:** Bucketed $D_4$ + vectorized batch encoding keeps `ReplayBuffer.sample(128)` fast on CPU while staying bit-for-bit identical to `encode_board()`. Guarding all-masked `next_masks` prevents `-1e9` leakage if a caller passes a terminal/full-board transition with `done=False`, and atomic `.pt` replacement protects Phase 4 live hot-reloading from partial reads. Finally, running `pytest tests/` in one process imports `torch` during `tests/test_agent.py` collection, which previously polluted `sys.modules` for Phase 1/1.5 isolation checks; subprocess checks preserve the strict decoupling invariant truthfully.
 - **Alternatives Considered:** Per-sample Python loops calling `encode_board()` (rejected: ~10–20× slower for batch size 128); skipping `sys.modules` `torch` checks once PyTorch is installed (rejected: weakens regression protection for keeping `src/env/` and Phase 1.5 `src/web/` PyTorch-free).
 
+## ADR-010: Headless Training Loop Final-Episode Eval, Scheduler Resume Serialization, CLI Directory Overrides & Colab Notebook
+- **Phase:** Phase 3 (Headless Training Loop, Dual Logging & Smoke Test)
+- **Decision:**
+  1. Trigger deterministic `evaluate_agent` + CSV/TensorBoard logging both every `eval_every` episodes **and** unconditionally on the final target episode (`episode == target_episodes`), defaulting `train_loss` and `mean_q` to `0.0` when evaluation occurs before `max(min_buffer_size, batch_size)` warmup transitions are collected.
+  2. Persist `scheduler_state_dict` (`ReduceLROnPlateau` without deprecated `verbose`) and `run_name` / `elapsed_sec` inside checkpoint `metadata`, and append to `logs/<run_name>.csv` without rewriting the header when resuming an existing CSV.
+  3. Expose optional `--eval-every`, `--eval-games`, `--checkpoint-every`, `--checkpoint-dir`, `--log-dir`, and `--tb-dir` CLI overrides in `src/train.py`, and pair them with `notebooks/train_colab.ipynb` for Google Drive-backed Colab GPU (`T4`/`L4`/`A100`) training.
+- **Rationale:** Short runs such as the 200-episode `6×6` smoke test (`eval_every: 500`, `min_buffer_size: 1000`) would otherwise finish with zero CSV rows, zero `best_6x6.pt` saves, or undefined loss/Q averages. Saving `ReduceLROnPlateau` state in `metadata` keeps `best` / `patience` tracking intact across `--resume` without breaking Phase 2's checkpoint schema (`DDQNAgent.save_checkpoint`). Directory CLI overrides let Colab write directly to `/content/drive/MyDrive/minesweeper_rl/` without mutating tracked YAML files, and avoiding `pip install torch` in Colab preserves its preinstalled CUDA PyTorch runtime.
+- **Alternatives Considered:** Lowering `eval_every` or `min_buffer_size` in `configs/board_6x6.yaml` (rejected: preserves full GPU-scale config defaults per ADR-002); modifying `DDQNAgent.save_checkpoint` schema with a new top-level key (rejected: storing `scheduler_state_dict` in `metadata` keeps Phase 2 checkpoint contracts unchanged).
+
 ---
 
 ## Template for New Decisions

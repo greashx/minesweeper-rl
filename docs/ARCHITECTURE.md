@@ -16,12 +16,12 @@ flowchart LR
         SOLV --> EVAL
     end
 
-    subgraph TrainingProcess["Headless Training (Phase 2 Agent — Implemented; Phase 3 Train Loop Planned)"]
+    subgraph TrainingProcess["Headless Training (Phase 2 & 3 — Implemented)"]
         NET["src/agent/network.py\nMinesweeperFCN"]
         BUF["src/agent/replay_buffer.py\nint8 Ring Buffer + D4"]
         AGT["src/agent/ddqn_agent.py\nDDQNAgent"]
         TRN["src/train.py\nHeadless Loop + CSV/TB"]
-        ENV -.-> TRN
+        ENV --> TRN
         NET --> AGT
         BUF --> AGT
         AGT --> TRN
@@ -101,6 +101,21 @@ flowchart LR
   - `update(batch)` computes masked Double DQN targets (`online_net` argmax masked with `-1e9`, evaluated by `target_net`, zeroing bootstrap on both `done=1` and all-masked `next_masks` states), clips gradients, and performs Polyak soft sync (or periodic hard sync).
   - `save_checkpoint(path, metadata)` writes atomically via `.tmp` + `os.replace`; `load_checkpoint(path, weights_only=...)` supports both `--init-from` (`weights_only=True`, loading `model_state_dict` into both nets with fresh optimizer/steps) and `--resume` (`weights_only=False`).
 
+### `src/train.py` *(Phase 3 — Complete)*
+- **Strict Process Decoupling:** Headless CLI entry point (`python -m src.train --config <yaml>`) with zero `src.web`, `fastapi`, or `uvicorn` imports.
+- **CLI & Overrides:** Supports `--config`, `--episodes`, `--init-from` (weights-only cross-board warm-start), `--resume` (full state continuation; mutually exclusive with `--init-from`), `--device auto|cpu|cuda`, `--run-name`, `--seed`, plus optional `--eval-every`, `--eval-games`, `--checkpoint-every`, `--checkpoint-dir`, `--log-dir`, and `--tb-dir`.
+- **Training & Scheduling:** Linear `epsilon` decay (`compute_epsilon`), warmup gating (`max(min_buffer_size, batch_size)`), `D_4`-augmented `ReplayBuffer.sample`, `DDQNAgent.update`, and `ReduceLROnPlateau(mode="max")` stepped on `eval_win_rate`.
+- **Evaluation & Checkpoint Lifecycle:** Runs greedy `evaluate_agent` (`epsilon=0.0`) every `eval_every` episodes and always on the final target episode:
+  - `checkpoints/best_<H>x<W>.pt` — updated whenever `eval_win_rate` improves.
+  - `checkpoints/<run_name>_ep_<NNNNNN>.pt` — saved periodically every `checkpoint_every` episodes.
+  - `checkpoints/<run_name>_latest.pt` — saved in `finally` on completion or `KeyboardInterrupt`.
+- **Dual Logging Schemas:**
+  - **CSV (`logs/<run_name>.csv`, always enabled):** Header `episode, total_steps, epsilon, lr, train_loss, mean_q, eval_win_rate, eval_safe_cleared_pct, eval_frontier_ratio, elapsed_sec`; appends without rewriting header on `--resume`.
+  - **TensorBoard (`runs/<run_name>/`, controlled by `logging.tensorboard`):** Logs `train/*` (`epsilon`, `lr`, `episode_reward`, `episode_steps`, `buffer_size`, `loss`, `mean_q`) and `eval/*` (`win_rate`, `safe_cleared_pct`, `frontier_ratio`, `steps_per_sec`); gracefully emits a `RuntimeWarning` and continues with CSV-only logging if TensorBoard is unavailable.
+
+### `notebooks/train_colab.ipynb` *(Phase 3 — Complete)*
+- Ready-to-run Colab GPU (`T4` / `L4` / `A100`) notebook mounting optional Google Drive storage, cloning/pulling the repo, running `src/train.py` for Stage 1 (`6×6`), Stage 2 (`9×9` standalone or `--init-from best_6x6.pt`), and `--resume`, launching inline TensorBoard, plotting CSV metrics, and running zero-shot evaluation / artifact download.
+
 ---
 
 ## 3. Planned Components (Upcoming Phases)
@@ -108,7 +123,7 @@ flowchart LR
 | Component | Target Phase | Key Contract / Boundary |
 |---|---|---|
 | `src/web/game_session.py` (`.pt` loader) | Phase 4 | Implement `load_checkpoint_evaluator` with `MinesweeperFCN` under `torch.no_grad()` on CPU (`map_location="cpu"`) and `(path, mtime)` cache |
-| `src/train.py` | Phase 3 | Headless training loop, `--init-from` (weights-only) & `--resume` (full state), auto CUDA/CPU, CSV (`logs/`) + TensorBoard (`runs/`) |
+| `src/evaluate.py` (`.pt` & zero-shot suite) | Phase 4 | Support `--agent checkpoints/<file>.pt` and `--zero-shot-suite` across `6×6`, `9×9`, `16×16`, `16×30` |
 
 ---
 
@@ -128,4 +143,4 @@ flowchart LR
   - `config`: `{"in_channels": int, "hidden_channels": int, "num_layers": int}`
   - `hyperparams`: `{"lr": float, "gamma": float, "tau": float, "grad_clip": float, "hard_sync_every": int | None}`
   - `update_steps`: `int`
-  - `metadata`: `dict` (e.g., `episode`, `total_steps`, `epsilon`, `best_win_rate`)
+  - `metadata`: `dict` (Phase 3 populates `run_name`, `episode`, `total_steps`, `epsilon`, `lr`, `best_win_rate`, `elapsed_sec`, `board`, and `scheduler_state_dict`)
