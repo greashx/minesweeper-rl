@@ -8,9 +8,9 @@ build/
 .eggs/
 
 # Virtual environments
-.venv/
-venv/
-env/
+/.venv/
+/venv/
+/env/
 
 # Testing & tooling
 .pytest_cache/
