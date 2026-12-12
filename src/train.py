@@ -189,6 +189,13 @@ def train(
     tau = float(train_cfg.get("tau", 0.005))
     hard_sync_raw = train_cfg.get("hard_sync_every", None)
     hard_sync_every = int(hard_sync_raw) if hard_sync_raw is not None else None
+    ema_decay_raw = train_cfg.get("ema_decay", None)
+    ema_decay = (
+        float(ema_decay_raw)
+        if ema_decay_raw is not None and float(ema_decay_raw) > 0.0
+        else None
+    )
+    mine_sample_ratio = float(train_cfg.get("mine_sample_ratio", 0.0))
     eps_start = float(train_cfg.get("eps_start", 1.0))
     eps_end = float(train_cfg.get("eps_end", 0.01))
     eps_decay_episodes = int(train_cfg.get("eps_decay_episodes", max(1, configured_episodes)))
@@ -221,6 +228,7 @@ def train(
         tau=tau,
         grad_clip=grad_clip,
         hard_sync_every=hard_sync_every,
+        ema_decay=ema_decay,
         device=device,
     )
 
@@ -249,6 +257,8 @@ def train(
 
         if is_finetune:
             current_epsilon = float(eps_start)
+            if agent.ema_net is not None:
+                agent.sync_ema_hard()
         else:
             current_epsilon = float(
                 loaded_meta.get(
@@ -303,6 +313,7 @@ def train(
     writer = _create_tb_writer(tb_enabled, tb_dir, resolved_run_name)
 
     best_ckpt_path = checkpoint_dir / f"best_{rows}x{cols}.pt"
+    run_best_ckpt_path = checkpoint_dir / f"{resolved_run_name}_best.pt"
     latest_ckpt_path = checkpoint_dir / f"{resolved_run_name}_latest.pt"
 
     def _build_metadata(
@@ -312,6 +323,8 @@ def train(
         lr_val: float,
         best_wr: float,
         elapsed_val: float,
+        *,
+        weights_source: str = "online",
     ) -> dict[str, Any]:
         return {
             "run_name": resolved_run_name,
@@ -321,6 +334,9 @@ def train(
             "lr": float(lr_val),
             "lr_schedule": lr_schedule,
             "finetune": bool(is_finetune),
+            "ema_decay": ema_decay,
+            "mine_sample_ratio": mine_sample_ratio,
+            "weights_source": weights_source,
             "best_win_rate": float(best_wr),
             "elapsed_sec": float(elapsed_val),
             "board": {"rows": rows, "cols": cols, "num_mines": num_mines},
@@ -328,7 +344,12 @@ def train(
         }
 
     def greedy_policy(eval_obs: np.ndarray, eval_info: dict[str, Any]) -> int:
-        return agent.select_action(eval_obs, eval_info["action_mask"], epsilon=0.0)
+        return agent.select_action(
+            eval_obs,
+            eval_info["action_mask"],
+            epsilon=0.0,
+            use_ema=(agent.ema_net is not None),
+        )
 
     start_time = time.perf_counter()
     last_episode = start_episode
@@ -372,7 +393,12 @@ def train(
                             flush=True,
                         )
                     if total_steps % train_every == 0:
-                        batch = buffer.sample(batch_size=batch_size, rng=sample_rng, augment=True)
+                        batch = buffer.sample(
+                            batch_size=batch_size,
+                            rng=sample_rng,
+                            augment=True,
+                            mine_sample_ratio=mine_sample_ratio,
+                        )
                         stats = agent.update(batch)
                         window_losses.append(stats["loss"])
                         window_mean_qs.append(stats["mean_q"])
@@ -395,6 +421,7 @@ def train(
                 writer.add_scalar("train/episode_reward", ep_reward, episode)
                 writer.add_scalar("train/episode_steps", ep_steps, episode)
                 writer.add_scalar("train/buffer_size", len(buffer), episode)
+                writer.add_scalar("train/mine_buffer_count", buffer.mine_count, episode)
 
             cadence_ep = rel_episode if (resume is not None and is_finetune) else episode
             should_eval = (eval_every > 0 and cadence_ep % eval_every == 0) or (
@@ -430,16 +457,25 @@ def train(
 
                 if eval_win_rate > best_win_rate:
                     best_win_rate = eval_win_rate
+                    use_ema_weights = agent.ema_net is not None
+                    best_meta = _build_metadata(
+                        episode,
+                        total_steps,
+                        current_epsilon,
+                        current_lr,
+                        best_win_rate,
+                        elapsed_sec,
+                        weights_source="ema" if use_ema_weights else "online",
+                    )
                     agent.save_checkpoint(
                         best_ckpt_path,
-                        metadata=_build_metadata(
-                            episode,
-                            total_steps,
-                            current_epsilon,
-                            current_lr,
-                            best_win_rate,
-                            elapsed_sec,
-                        ),
+                        metadata=best_meta,
+                        use_ema_as_model=use_ema_weights,
+                    )
+                    agent.save_checkpoint(
+                        run_best_ckpt_path,
+                        metadata=best_meta,
+                        use_ema_as_model=use_ema_weights,
                     )
 
                 csv_writer.writerow(
@@ -525,6 +561,7 @@ def train(
         "best_win_rate": best_win_rate,
         "latest_checkpoint": latest_ckpt_path,
         "best_checkpoint": best_ckpt_path if best_ckpt_path.is_file() else None,
+        "run_best_checkpoint": run_best_ckpt_path if run_best_ckpt_path.is_file() else None,
         "csv_path": csv_path,
         "tb_dir": (tb_dir / resolved_run_name) if writer is not None else None,
         "last_eval": last_eval_metrics,
@@ -629,6 +666,24 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Override replay buffer warm-up transitions before gradient updates.",
     )
     parser.add_argument(
+        "--buffer-size",
+        type=int,
+        default=None,
+        help="Override replay buffer capacity from YAML.",
+    )
+    parser.add_argument(
+        "--ema-decay",
+        type=float,
+        default=None,
+        help="Override EMA evaluation weight decay (e.g. 0.999, or 0 to disable).",
+    )
+    parser.add_argument(
+        "--mine-sample-ratio",
+        type=float,
+        default=None,
+        help="Override fraction of each batch sampled from terminal mine-hit transitions.",
+    )
+    parser.add_argument(
         "--eval-every",
         type=int,
         default=None,
@@ -693,6 +748,12 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
         train_cfg["eps_decay_episodes"] = int(args.eps_decay_episodes)
     if args.min_buffer_size is not None:
         train_cfg["min_buffer_size"] = int(args.min_buffer_size)
+    if args.buffer_size is not None:
+        train_cfg["buffer_size"] = int(args.buffer_size)
+    if args.ema_decay is not None:
+        train_cfg["ema_decay"] = float(args.ema_decay) if args.ema_decay > 0.0 else None
+    if args.mine_sample_ratio is not None:
+        train_cfg["mine_sample_ratio"] = float(args.mine_sample_ratio)
     if args.eval_every is not None:
         config["evaluation"]["eval_every"] = int(args.eval_every)
     if args.eval_games is not None:

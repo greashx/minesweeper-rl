@@ -37,6 +37,7 @@ class DDQNAgent:
         tau: float = 0.005,
         grad_clip: float = 1.0,
         hard_sync_every: int | None = None,
+        ema_decay: float | None = None,
         device: str | torch.device = "auto",
     ) -> None:
         if lr <= 0.0:
@@ -49,6 +50,8 @@ class DDQNAgent:
             raise ValueError(f"grad_clip must be > 0, got {grad_clip}")
         if hard_sync_every is not None and hard_sync_every < 1:
             raise ValueError(f"hard_sync_every must be >= 1 or None, got {hard_sync_every}")
+        if ema_decay is not None and not (0.0 < ema_decay < 1.0):
+            raise ValueError(f"ema_decay must be in (0, 1) or None, got {ema_decay}")
 
         self.device = resolve_device(device)
         self.lr = float(lr)
@@ -56,6 +59,7 @@ class DDQNAgent:
         self.tau = float(tau)
         self.grad_clip = float(grad_clip)
         self.hard_sync_every = int(hard_sync_every) if hard_sync_every is not None else None
+        self.ema_decay = float(ema_decay) if ema_decay is not None else None
 
         self.online_net = MinesweeperFCN(
             in_channels=in_channels,
@@ -71,6 +75,15 @@ class DDQNAgent:
         self.target_net.eval()
         for param in self.target_net.parameters():
             param.requires_grad_(False)
+
+        self.ema_net: MinesweeperFCN | None = None
+        if self.ema_decay is not None:
+            self.ema_net = MinesweeperFCN(
+                in_channels=in_channels,
+                hidden_channels=hidden_channels,
+                num_layers=num_layers,
+            ).to(self.device)
+            self.sync_ema_hard()
 
         self.optimizer = torch.optim.Adam(self.online_net.parameters(), lr=self.lr)
         self.loss_fn = nn.SmoothL1Loss()
@@ -94,6 +107,8 @@ class DDQNAgent:
         self,
         obs: np.ndarray | torch.Tensor,
         action_mask: np.ndarray | None = None,
+        *,
+        use_ema: bool = False,
     ) -> np.ndarray:
         """Return raw flattened Q-values ``(H * W,)`` on CPU under ``torch.no_grad()``."""
         obs_t = self._to_obs_batch(obs)
@@ -105,8 +120,9 @@ class DDQNAgent:
                     f"action_mask length {mask_flat.shape[0]} does not match H*W={expected_actions}"
                 )
 
+        net = self.ema_net if (use_ema and self.ema_net is not None) else self.online_net
         with torch.no_grad():
-            q_values = self.online_net(obs_t).squeeze(0)
+            q_values = net(obs_t).squeeze(0)
         return q_values.detach().cpu().numpy().astype(np.float32, copy=False)
 
     def select_action(
@@ -115,8 +131,10 @@ class DDQNAgent:
         action_mask: np.ndarray,
         epsilon: float = 0.0,
         rng: np.random.Generator | None = None,
+        *,
+        use_ema: bool = False,
     ) -> int:
-        """Select a valid action using masked epsilon-greedy over ``online_net``."""
+        """Select a valid action using masked epsilon-greedy over ``online_net`` or ``ema_net``."""
         if not (0.0 <= epsilon <= 1.0):
             raise ValueError(f"epsilon must be in [0, 1], got {epsilon}")
 
@@ -137,8 +155,9 @@ class DDQNAgent:
             )
         mask_t = torch.from_numpy(mask_flat).to(device=self.device, dtype=torch.bool).unsqueeze(0)
 
+        net = self.ema_net if (use_ema and self.ema_net is not None) else self.online_net
         with torch.no_grad():
-            q_values = self.online_net(obs_t).masked_fill(~mask_t, INVALID_ACTION_VALUE)
+            q_values = net(obs_t).masked_fill(~mask_t, INVALID_ACTION_VALUE)
             return int(q_values.argmax(dim=1).item())
 
     def compute_targets(
@@ -172,6 +191,26 @@ class DDQNAgent:
     def sync_target_hard(self) -> None:
         """Copy ``online_net`` weights identically into ``target_net``."""
         self.target_net.load_state_dict(self.online_net.state_dict())
+
+    def sync_ema(self) -> None:
+        """Update ``ema_net`` using exponential moving average of ``online_net``."""
+        if self.ema_net is None or self.ema_decay is None:
+            return
+        one_minus_decay = 1.0 - self.ema_decay
+        with torch.no_grad():
+            for p_ema, p_online in zip(
+                self.ema_net.parameters(), self.online_net.parameters(), strict=True
+            ):
+                p_ema.data.mul_(self.ema_decay).add_(p_online.data, alpha=one_minus_decay)
+
+    def sync_ema_hard(self) -> None:
+        """Copy ``online_net`` weights identically into frozen ``ema_net``."""
+        if self.ema_net is None:
+            return
+        self.ema_net.load_state_dict(self.online_net.state_dict())
+        self.ema_net.eval()
+        for param in self.ema_net.parameters():
+            param.requires_grad_(False)
 
     def _unpack_batch(
         self, batch: dict[str, Any] | tuple[Any, ...] | list[Any]
@@ -224,6 +263,7 @@ class DDQNAgent:
         loss.backward()
         nn.utils.clip_grad_norm_(self.online_net.parameters(), max_norm=self.grad_clip)
         self.optimizer.step()
+        self.sync_ema()
 
         self.update_steps += 1
         if self.hard_sync_every is not None:
@@ -246,15 +286,21 @@ class DDQNAgent:
         self,
         path: str | Path,
         metadata: dict[str, Any] | None = None,
+        *,
+        use_ema_as_model: bool = False,
     ) -> Path:
         """Atomically serialize model, target, optimizer, config, and metadata to ``.pt``."""
         target_path = Path(path)
         target_path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = target_path.with_name(f"{target_path.name}.tmp")
 
-        payload = {
-            "model_state_dict": self.online_net.state_dict(),
-            "target_state_dict": self.target_net.state_dict(),
+        use_ema = use_ema_as_model and self.ema_net is not None
+        model_state = self.ema_net.state_dict() if use_ema else self.online_net.state_dict()
+        target_state = self.ema_net.state_dict() if use_ema else self.target_net.state_dict()
+
+        payload: dict[str, Any] = {
+            "model_state_dict": model_state,
+            "target_state_dict": target_state,
             "optimizer_state_dict": self.optimizer.state_dict(),
             "config": self.online_net.config,
             "hyperparams": {
@@ -263,10 +309,13 @@ class DDQNAgent:
                 "tau": self.tau,
                 "grad_clip": self.grad_clip,
                 "hard_sync_every": self.hard_sync_every,
+                "ema_decay": self.ema_decay,
             },
             "update_steps": self.update_steps,
             "metadata": dict(metadata) if metadata is not None else {},
         }
+        if self.ema_net is not None:
+            payload["ema_state_dict"] = self.ema_net.state_dict()
         torch.save(payload, tmp_path)
         os.replace(tmp_path, target_path)
         return target_path
@@ -306,5 +355,14 @@ class DDQNAgent:
         self.target_net.eval()
         for param in self.target_net.parameters():
             param.requires_grad_(False)
+
+        if self.ema_net is not None:
+            if not weights_only and "ema_state_dict" in checkpoint:
+                self.ema_net.load_state_dict(checkpoint["ema_state_dict"])
+                self.ema_net.eval()
+                for param in self.ema_net.parameters():
+                    param.requires_grad_(False)
+            else:
+                self.sync_ema_hard()
 
         return dict(checkpoint.get("metadata", {}))

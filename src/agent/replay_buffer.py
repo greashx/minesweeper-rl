@@ -129,9 +129,17 @@ class ReplayBuffer:
 
         self._pos = 0
         self._size = 0
+        self._mine_slots = np.empty((self.capacity,), dtype=np.int32)
+        self._slot_to_mine_pos = np.full((self.capacity,), -1, dtype=np.int32)
+        self._mine_count = 0
 
     def __len__(self) -> int:
         return self._size
+
+    @property
+    def mine_count(self) -> int:
+        """Number of terminal mine-hit transitions currently stored in the buffer."""
+        return self._mine_count
 
     def push(
         self,
@@ -159,11 +167,27 @@ class ReplayBuffer:
             )
 
         idx = self._pos
+        old_mine_pos = int(self._slot_to_mine_pos[idx])
+        if old_mine_pos != -1:
+            last_pos = self._mine_count - 1
+            if old_mine_pos != last_pos:
+                moved_slot = int(self._mine_slots[last_pos])
+                self._mine_slots[old_mine_pos] = moved_slot
+                self._slot_to_mine_pos[moved_slot] = old_mine_pos
+            self._slot_to_mine_pos[idx] = -1
+            self._mine_count = last_pos
+
         np.copyto(self.states[idx], state_arr)
         np.copyto(self.next_states[idx], next_arr)
         self.actions[idx] = action_int
         self.rewards[idx] = float(reward)
         self.dones[idx] = bool(done)
+
+        if bool(done) and float(reward) <= -0.5:
+            pos = self._mine_count
+            self._mine_slots[pos] = idx
+            self._slot_to_mine_pos[idx] = pos
+            self._mine_count = pos + 1
 
         self._pos = (self._pos + 1) % self.capacity
         if self._size < self.capacity:
@@ -174,17 +198,34 @@ class ReplayBuffer:
         batch_size: int,
         rng: np.random.Generator | None = None,
         augment: bool = True,
+        mine_sample_ratio: float = 0.0,
     ) -> dict[str, np.ndarray]:
-        """Sample a mini-batch with optional D4 dihedral symmetry augmentation."""
+        """Sample a mini-batch with optional D4 augmentation and mine-hit oversampling."""
         if batch_size < 1:
             raise ValueError(f"batch_size must be >= 1, got {batch_size}")
+        if not (0.0 <= mine_sample_ratio <= 1.0):
+            raise ValueError(
+                f"mine_sample_ratio must be in [0, 1], got {mine_sample_ratio}"
+            )
         if self._size < batch_size:
             raise ValueError(
                 f"Cannot sample {batch_size} transitions from buffer of size {self._size}"
             )
 
         generator = rng if rng is not None else np.random.default_rng()
-        indices = generator.integers(0, self._size, size=batch_size)
+        if mine_sample_ratio > 0.0 and self._mine_count > 0:
+            n_mine = min(batch_size, max(1, int(round(batch_size * mine_sample_ratio))))
+            n_uniform = batch_size - n_mine
+            mine_choices = self._mine_slots[
+                generator.integers(0, self._mine_count, size=n_mine)
+            ]
+            if n_uniform > 0:
+                uniform_choices = generator.integers(0, self._size, size=n_uniform)
+                indices = np.concatenate([mine_choices, uniform_choices])
+            else:
+                indices = mine_choices
+        else:
+            indices = generator.integers(0, self._size, size=batch_size)
 
         states = self.states[indices].copy()
         next_states = self.next_states[indices].copy()

@@ -97,6 +97,15 @@
 - **Rationale:** In the initial `100k`-episode `9×9` Colab run, `ReduceLROnPlateau` hit `lr_min=1e-4` by episode `40k` while $\epsilon \approx 0.47$, starving low-$\epsilon$ policy refinement until $\epsilon$ reached `0.01` at `75k`, while `200`-game eval introduced `±4–5%` binomial noise. Gating LR on `eps_end` (or using monotonic cosine annealing during fine-tuning) keeps high-LR exploration separate from low-LR greedy polishing; preserving online + target + Adam curvature state while resetting LR/scheduler and warming up a fresh `15k`-step replay buffer avoids catastrophic forgetting or early-batch correlation; and retaining `11` input channels preserves compatibility with the `100k` weights before testing any 12th mine-density channel.
 - **Alternatives Considered:** Unconditionally stepping `ReduceLROnPlateau` from episode 1 (rejected: premature LR collapse under exploration noise); switching immediately to 12 input channels with global mine density (rejected: breaks direct fine-tuning from the `100k` checkpoint and is deferred to a separate from-scratch experiment if `/api/find-loss` shows endgame mine-counting errors).
 
+## ADR-013: 500k `int8` Buffer, EMA Evaluation Weights (`ema_decay=0.999`), O(1) Mine-Hit Oversampling, and Peak Checkpoint Protection
+- **Phase:** Stage 4 Post-Fine-Tuning Stabilization
+- **Decision:**
+  1. Add O(1) swap-remove tracking of terminal mine-hit transitions (`done and reward <= -0.5`) in `ReplayBuffer` with `sample(..., mine_sample_ratio=0.15)` and expand Stage 4 buffer capacity to `500,000` (`configs/polish_9x9.yaml`).
+  2. Add optional `ema_net` (`ema_decay=0.999`) to `DDQNAgent` updated after every optimizer step, evaluate greedy policies using `ema_net`, and save EMA weights into `best_<H>x<W>.pt` and `<run_name>_best.pt` strictly on improved 500-game fixed-seed eval win rate (leaving `online_net` + `ema_state_dict` in `_latest.pt`).
+  3. Lower Stage 4 LR to `3e-5 -> 5e-6` (`cosine`), raise the exploration floor to `0.04 -> 0.03`, and add Colab Cells 14–17 (including `best_9x9_peak_backup.pt` protection and 1,000-game verification).
+- **Rationale:** During `finetune_9x9`, the agent peaked at **`87.6%`** around episode `215k` (`best_9x9.pt`) before oscillating down toward `~80%` by episode `220k`: `lr=1e-4` and a `100k` buffer with `epsilon=0.01` allowed lethal edge-case patterns to age out of the replay buffer and caused late-stage argmax flips. Expanding the `int8` buffer to `500k` (~40 MB RAM), keeping `15%` mine-hit oversampling + `0.03` exploration, lowering LR to `3e-5 -> 5e-6`, and evaluating with `0.999` EMA weights directly stabilizes Q-estimates near `-1.0` without changing the 11-channel FCN architecture.
+- **Alternatives Considered:** Full Proportional Prioritized Experience Replay with SumTree (rejected: higher memory/CPU overhead and extra importance-sampling hyperparameters vs. zero-cost O(1) mine-slot indexing); lowering `epsilon` further to `0.005` (rejected: starves the buffer of fresh lethal boundary examples).
+
 ---
 
 ## Template for New Decisions

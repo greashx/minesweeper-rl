@@ -470,3 +470,94 @@ def test_evaluate_pt_checkpoint_and_zero_shot_suite(tmp_path: Path) -> None:
     )
     assert "Zero-Shot Transfer Suite" in proc.stdout
     assert "16x30" in proc.stdout
+
+
+def test_replay_buffer_mine_oversampling_and_ring_wraparound() -> None:
+    buf = ReplayBuffer(capacity=4, rows=6, cols=6)
+    s = np.full((6, 6), -1, dtype=np.int8)
+    ns = np.full((6, 6), -1, dtype=np.int8)
+
+    # Push 2 mine hits and 2 safe transitions -> mine_count == 2
+    buf.push(s, 0, -1.0, ns, True)
+    buf.push(s, 1, 0.3, ns, False)
+    buf.push(s, 2, -1.0, ns, True)
+    buf.push(s, 3, 0.3, ns, False)
+    assert buf.mine_count == 2
+
+    rng = np.random.default_rng(123)
+    batch = buf.sample(batch_size=4, rng=rng, augment=False, mine_sample_ratio=0.5)
+    mine_mask = batch["dones"] & (batch["rewards"] <= -0.5)
+    assert int(mine_mask.sum()) >= 2
+
+    # Overwrite slot 0 (mine) and slot 1 (safe) with a safe and a mine transition
+    buf.push(s, 4, 0.3, ns, False)
+    assert buf.mine_count == 1
+    buf.push(s, 5, -1.0, ns, True)
+    assert buf.mine_count == 2
+
+    # Overwrite remaining slots with safe transitions -> mine_count drops cleanly to 0
+    for a in range(4):
+        buf.push(s, a, 0.3, ns, False)
+    assert buf.mine_count == 0
+    fallback_batch = buf.sample(batch_size=4, rng=rng, augment=False, mine_sample_ratio=0.5)
+    assert fallback_batch["obs"].shape == (4, 11, 6, 6)
+
+    with pytest.raises(ValueError, match="mine_sample_ratio"):
+        buf.sample(batch_size=4, mine_sample_ratio=1.5)
+
+
+def test_ddqn_agent_ema_updates_and_checkpoint_roundtrip(tmp_path: Path) -> None:
+    torch.manual_seed(11)
+    agent = DDQNAgent(hidden_channels=16, num_layers=2, ema_decay=0.9, device="cpu")
+    assert agent.ema_net is not None
+
+    for p_e, p_o in zip(agent.ema_net.parameters(), agent.online_net.parameters(), strict=True):
+        assert torch.equal(p_e, p_o)
+        assert not p_e.requires_grad
+
+    rng = np.random.default_rng(11)
+    batch = {
+        "obs": rng.uniform(0.0, 1.0, size=(4, 11, 6, 6)).astype(np.float32),
+        "actions": np.array([0, 1, 2, 3], dtype=np.int32),
+        "rewards": np.array([0.3, -0.3, 1.0, -1.0], dtype=np.float32),
+        "next_obs": rng.uniform(0.0, 1.0, size=(4, 11, 6, 6)).astype(np.float32),
+        "next_masks": np.ones((4, 36), dtype=np.bool_),
+        "dones": np.array([False, False, True, True], dtype=np.bool_),
+    }
+    init_ema = [p.clone() for p in agent.ema_net.parameters()]
+    agent.update(batch)
+
+    assert any(
+        not torch.equal(p_now, p_init)
+        for p_now, p_init in zip(agent.ema_net.parameters(), init_ema, strict=True)
+    )
+    assert any(
+        not torch.equal(p_e, p_o)
+        for p_e, p_o in zip(agent.ema_net.parameters(), agent.online_net.parameters(), strict=True)
+    )
+
+    obs = rng.uniform(0.0, 1.0, size=(11, 6, 6)).astype(np.float32)
+    mask = np.ones((36,), dtype=np.bool_)
+    q_online = agent.predict_q_values(obs, mask, use_ema=False)
+    q_ema = agent.predict_q_values(obs, mask, use_ema=True)
+    assert not np.allclose(q_online, q_ema)
+    assert agent.select_action(obs, mask, epsilon=0.0, use_ema=True) == int(np.argmax(q_ema))
+
+    # Full resume preserves both online and EMA weights
+    latest_ckpt = tmp_path / "latest.pt"
+    agent.save_checkpoint(latest_ckpt, metadata={"episode": 5}, use_ema_as_model=False)
+    resumed = DDQNAgent(hidden_channels=16, num_layers=2, ema_decay=0.9, device="cpu")
+    resumed.load_checkpoint(latest_ckpt, weights_only=False)
+    assert resumed.ema_net is not None
+    for p_a, p_b in zip(agent.ema_net.parameters(), resumed.ema_net.parameters(), strict=True):
+        assert torch.equal(p_a, p_b)
+
+    # Best checkpoint saved with use_ema_as_model=True writes EMA weights into model_state_dict
+    best_ckpt = tmp_path / "best.pt"
+    agent.save_checkpoint(best_ckpt, metadata={"episode": 5}, use_ema_as_model=True)
+    best_loaded = DDQNAgent(hidden_channels=16, num_layers=2, device="cpu")
+    best_loaded.load_checkpoint(best_ckpt, weights_only=True)
+    for p_e, p_loaded in zip(
+        agent.ema_net.parameters(), best_loaded.online_net.parameters(), strict=True
+    ):
+        assert torch.equal(p_e, p_loaded)

@@ -523,3 +523,64 @@ def test_evaluate_cli_pt_checkpoint_and_zero_shot_boards(tmp_path: Path) -> None
         assert math.isfinite(res["win_rate"])
         assert math.isfinite(res["mean_safe_cleared_pct"])
         assert math.isfinite(res["frontier_click_ratio"])
+
+
+def test_train_polish_ema_mine_oversampling_and_run_best_checkpoint(tmp_path: Path) -> None:
+    cfg_9 = _write_test_config(
+        tmp_path,
+        name="polish_9x9.yaml",
+        rows=9,
+        cols=9,
+        num_mines=10,
+        episodes=8,
+        eval_every=4,
+        eval_games=2,
+        checkpoint_every=8,
+        tensorboard=False,
+    )
+    summary = main(
+        [
+            "--config",
+            str(cfg_9),
+            "--buffer-size",
+            "256",
+            "--min-buffer-size",
+            "8",
+            "--ema-decay",
+            "0.99",
+            "--mine-sample-ratio",
+            "0.25",
+            "--lr",
+            "3e-5",
+            "--lr-min",
+            "5e-6",
+            "--lr-schedule",
+            "cosine",
+            "--eps-start",
+            "0.04",
+            "--eps-end",
+            "0.03",
+            "--device",
+            "cpu",
+            "--run-name",
+            "polish_unit",
+        ]
+    )
+
+    ckpt_dir = tmp_path / "checkpoints"
+    best_board = ckpt_dir / "best_9x9.pt"
+    run_best = ckpt_dir / "polish_unit_best.pt"
+    latest = ckpt_dir / "polish_unit_latest.pt"
+    assert best_board.is_file()
+    assert run_best.is_file()
+    assert latest.is_file()
+    assert summary["run_best_checkpoint"] == run_best
+
+    best_raw = torch.load(run_best, map_location="cpu", weights_only=False)
+    assert best_raw["metadata"]["weights_source"] == "ema"
+    assert best_raw["metadata"]["ema_decay"] == pytest.approx(0.99)
+    assert best_raw["metadata"]["mine_sample_ratio"] == pytest.approx(0.25)
+
+    latest_raw = torch.load(latest, map_location="cpu", weights_only=False)
+    assert "ema_state_dict" in latest_raw
+    assert latest_raw["hyperparams"]["ema_decay"] == pytest.approx(0.99)
