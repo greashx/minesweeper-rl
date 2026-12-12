@@ -561,3 +561,23 @@ def test_ddqn_agent_ema_updates_and_checkpoint_roundtrip(tmp_path: Path) -> None
         agent.ema_net.parameters(), best_loaded.online_net.parameters(), strict=True
     ):
         assert torch.equal(p_e, p_loaded)
+
+
+def test_ddqn_agent_use_amp_cpu_fallback_safe(tmp_path: Path) -> None:
+    agent = DDQNAgent(hidden_channels=16, num_layers=2, use_amp=True, device="cpu")
+    assert agent.use_amp is False
+    rng = np.random.default_rng(5)
+    batch = {
+        "obs": rng.uniform(0.0, 1.0, size=(4, 11, 6, 6)).astype(np.float32),
+        "actions": np.array([0, 1, 2, 3], dtype=np.int32),
+        "rewards": np.array([0.3, -0.3, 1.0, -1.0], dtype=np.float32),
+        "next_obs": rng.uniform(0.0, 1.0, size=(4, 11, 6, 6)).astype(np.float32),
+        "next_masks": np.ones((4, 36), dtype=np.bool_),
+        "dones": np.array([False, False, True, True], dtype=np.bool_),
+    }
+    stats = agent.update(batch)
+    assert np.isfinite(stats["loss"])
+    ckpt_path = tmp_path / "amp_cpu.pt"
+    agent.save_checkpoint(ckpt_path)
+    raw = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    assert raw["hyperparams"]["use_amp"] is False

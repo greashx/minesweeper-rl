@@ -83,6 +83,21 @@ def test_yaml_configs_load_valid_types() -> None:
     assert cfg_pol["training"]["eps_end"] == pytest.approx(0.03)
     assert cfg_pol["evaluation"]["eval_games"] == 500
 
+    for fname, r, c, m, min_buf, lr in (
+        ("board_16x16.yaml", 16, 16, 40, 20000, 1e-4),
+        ("board_16x30.yaml", 16, 30, 99, 30000, 5e-5),
+    ):
+        cfg_big = yaml.safe_load((PROJECT_ROOT / "configs" / fname).read_text(encoding="utf-8"))
+        assert cfg_big["board"] == {"rows": r, "cols": c, "num_mines": m}
+        assert cfg_big["model"]["in_channels"] == 11
+        assert cfg_big["training"]["buffer_size"] == 500000
+        assert cfg_big["training"]["min_buffer_size"] == min_buf
+        assert cfg_big["training"]["train_every"] == 4
+        assert cfg_big["training"]["use_amp"] is True
+        assert cfg_big["training"]["lr"] == pytest.approx(lr)
+        assert cfg_big["training"]["ema_decay"] == pytest.approx(0.999)
+        assert cfg_big["training"]["mine_sample_ratio"] == pytest.approx(0.15)
+
 
 def test_env_constructor_validation() -> None:
     with pytest.raises(ValueError):

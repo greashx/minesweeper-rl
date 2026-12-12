@@ -1,0 +1,48 @@
+board:
+  rows: 16
+  cols: 30
+  num_mines: 99
+
+model:
+  in_channels: 11
+  hidden_channels: 128
+  num_layers: 5
+
+training:
+  episodes: 50000
+  seed: 4042
+  batch_size: 128
+  buffer_size: 500000
+  min_buffer_size: 30000
+  train_every: 4
+  use_amp: true
+  gamma: 0.15
+  lr: 5.0e-5
+  lr_min: 5.0e-6
+  lr_schedule: cosine
+  lr_patience: 5
+  lr_factor: 0.5
+  lr_gate_on_eps_floor: true
+  tau: 0.005
+  hard_sync_every: null
+  ema_decay: 0.999
+  mine_sample_ratio: 0.15
+  eps_start: 0.10
+  eps_end: 0.03
+  eps_decay_episodes: 20000
+  grad_clip: 1.0
+
+evaluation:
+  eval_every: 1000
+  eval_games: 200
+  eval_seed: 42
+
+checkpointing:
+  dir: checkpoints
+  checkpoint_every: 5000
+
+logging:
+  csv: true
+  csv_dir: logs
+  tensorboard: true
+  tensorboard_dir: runs

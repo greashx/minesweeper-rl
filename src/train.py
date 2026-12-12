@@ -196,6 +196,7 @@ def train(
         else None
     )
     mine_sample_ratio = float(train_cfg.get("mine_sample_ratio", 0.0))
+    use_amp = bool(train_cfg.get("use_amp", False))
     eps_start = float(train_cfg.get("eps_start", 1.0))
     eps_end = float(train_cfg.get("eps_end", 0.01))
     eps_decay_episodes = int(train_cfg.get("eps_decay_episodes", max(1, configured_episodes)))
@@ -229,6 +230,7 @@ def train(
         grad_clip=grad_clip,
         hard_sync_every=hard_sync_every,
         ema_decay=ema_decay,
+        use_amp=use_amp,
         device=device,
     )
 
@@ -336,6 +338,8 @@ def train(
             "finetune": bool(is_finetune),
             "ema_decay": ema_decay,
             "mine_sample_ratio": mine_sample_ratio,
+            "train_every": train_every,
+            "use_amp": agent.use_amp,
             "weights_source": weights_source,
             "best_win_rate": float(best_wr),
             "elapsed_sec": float(elapsed_val),
@@ -684,6 +688,18 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Override fraction of each batch sampled from terminal mine-hit transitions.",
     )
     parser.add_argument(
+        "--train-every",
+        type=int,
+        default=None,
+        help="Override environment-step gradient update cadence from YAML.",
+    )
+    parser.add_argument(
+        "--amp",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Enable or disable CUDA automatic mixed precision (AMP) during training.",
+    )
+    parser.add_argument(
         "--eval-every",
         type=int,
         default=None,
@@ -754,6 +770,10 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
         train_cfg["ema_decay"] = float(args.ema_decay) if args.ema_decay > 0.0 else None
     if args.mine_sample_ratio is not None:
         train_cfg["mine_sample_ratio"] = float(args.mine_sample_ratio)
+    if args.train_every is not None:
+        train_cfg["train_every"] = int(args.train_every)
+    if args.amp is not None:
+        train_cfg["use_amp"] = bool(args.amp)
     if args.eval_every is not None:
         config["evaluation"]["eval_every"] = int(args.eval_every)
     if args.eval_games is not None:

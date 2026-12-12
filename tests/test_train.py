@@ -584,3 +584,74 @@ def test_train_polish_ema_mine_oversampling_and_run_best_checkpoint(tmp_path: Pa
     latest_raw = torch.load(latest, map_location="cpu", weights_only=False)
     assert "ema_state_dict" in latest_raw
     assert latest_raw["hyperparams"]["ema_decay"] == pytest.approx(0.99)
+
+
+def test_train_curriculum_16x30_init_from_9x9_and_train_every_amp(tmp_path: Path) -> None:
+    cfg_9 = _write_test_config(
+        tmp_path,
+        name="src_9x9.yaml",
+        rows=9,
+        cols=9,
+        num_mines=10,
+        episodes=3,
+        eval_every=3,
+        eval_games=2,
+        checkpoint_every=3,
+        tensorboard=False,
+    )
+    main(["--config", str(cfg_9), "--device", "cpu", "--run-name", "src_9x9"])
+    init_9x9 = tmp_path / "checkpoints" / "best_9x9.pt"
+
+    cfg_16x30 = _write_test_config(
+        tmp_path,
+        name="board_16x30.yaml",
+        rows=16,
+        cols=30,
+        num_mines=99,
+        episodes=4,
+        eval_every=4,
+        eval_games=2,
+        checkpoint_every=4,
+        tensorboard=False,
+    )
+    summary = main(
+        [
+            "--config",
+            str(cfg_16x30),
+            "--init-from",
+            str(init_9x9),
+            "--buffer-size",
+            "256",
+            "--min-buffer-size",
+            "8",
+            "--train-every",
+            "4",
+            "--amp",
+            "--ema-decay",
+            "0.99",
+            "--mine-sample-ratio",
+            "0.15",
+            "--device",
+            "cpu",
+            "--run-name",
+            "curriculum_16x30",
+        ]
+    )
+
+    ckpt_dir = tmp_path / "checkpoints"
+    assert (ckpt_dir / "best_16x30.pt").is_file()
+    assert (ckpt_dir / "curriculum_16x30_best.pt").is_file()
+    assert (ckpt_dir / "curriculum_16x30_latest.pt").is_file()
+    assert summary["last_episode"] == 4
+
+    latest_raw = torch.load(
+        ckpt_dir / "curriculum_16x30_latest.pt", map_location="cpu", weights_only=False
+    )
+    assert latest_raw["metadata"]["train_every"] == 4
+    assert latest_raw["metadata"]["use_amp"] is False  # CPU safely disables AMP
+    assert latest_raw["metadata"]["board"] == {"rows": 16, "cols": 30, "num_mines": 99}
+
+    with summary["csv_path"].open("r", encoding="utf-8", newline="") as fh:
+        rows = list(csv.reader(fh))
+    assert len(rows) == 2
+    assert all(math.isfinite(float(x)) for x in rows[1])

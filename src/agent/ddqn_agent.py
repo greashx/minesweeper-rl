@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import os
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,7 @@ class DDQNAgent:
         grad_clip: float = 1.0,
         hard_sync_every: int | None = None,
         ema_decay: float | None = None,
+        use_amp: bool = False,
         device: str | torch.device = "auto",
     ) -> None:
         if lr <= 0.0:
@@ -60,6 +62,17 @@ class DDQNAgent:
         self.grad_clip = float(grad_clip)
         self.hard_sync_every = int(hard_sync_every) if hard_sync_every is not None else None
         self.ema_decay = float(ema_decay) if ema_decay is not None else None
+        self.use_amp = bool(use_amp) and self.device.type == "cuda"
+        if self.use_amp:
+            self._amp_dtype: torch.dtype | None = (
+                torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+            )
+            self._grad_scaler: torch.amp.GradScaler | None = (
+                torch.amp.GradScaler("cuda") if self._amp_dtype == torch.float16 else None
+            )
+        else:
+            self._amp_dtype = None
+            self._grad_scaler = None
 
         self.online_net = MinesweeperFCN(
             in_channels=in_channels,
@@ -160,6 +173,11 @@ class DDQNAgent:
             q_values = net(obs_t).masked_fill(~mask_t, INVALID_ACTION_VALUE)
             return int(q_values.argmax(dim=1).item())
 
+    def _autocast_ctx(self) -> Any:
+        if self.use_amp and self._amp_dtype is not None:
+            return torch.amp.autocast(device_type="cuda", dtype=self._amp_dtype)
+        return nullcontext()
+
     def compute_targets(
         self,
         rewards: torch.Tensor,
@@ -169,12 +187,15 @@ class DDQNAgent:
     ) -> torch.Tensor:
         """Compute masked Double DQN Bellman targets under ``torch.no_grad()``."""
         with torch.no_grad():
-            next_q_online = self.online_net(next_obs).masked_fill(
+            with self._autocast_ctx():
+                next_online_raw = self.online_net(next_obs)
+                next_target_raw = self.target_net(next_obs)
+            next_q_online = next_online_raw.float().masked_fill(
                 ~next_masks, INVALID_ACTION_VALUE
             )
             best_next_actions = next_q_online.argmax(dim=1, keepdim=True)
             next_q_target = (
-                self.target_net(next_obs).gather(1, best_next_actions).squeeze(1)
+                next_target_raw.float().gather(1, best_next_actions).squeeze(1)
             )
             has_valid_next = next_masks.any(dim=1).to(dtype=torch.float32)
             not_done = (1.0 - dones) * has_valid_next
@@ -254,15 +275,23 @@ class DDQNAgent:
         )
 
         self.online_net.train()
-        q_all = self.online_net(obs_t)
+        with self._autocast_ctx():
+            q_all = self.online_net(obs_t).float()
         q_selected = q_all.gather(1, actions_t.unsqueeze(1)).squeeze(1)
         targets = self.compute_targets(rewards_t, next_obs_t, next_masks_t, dones_t)
 
         loss = self.loss_fn(q_selected, targets)
         self.optimizer.zero_grad(set_to_none=True)
-        loss.backward()
-        nn.utils.clip_grad_norm_(self.online_net.parameters(), max_norm=self.grad_clip)
-        self.optimizer.step()
+        if self._grad_scaler is not None:
+            self._grad_scaler.scale(loss).backward()
+            self._grad_scaler.unscale_(self.optimizer)
+            nn.utils.clip_grad_norm_(self.online_net.parameters(), max_norm=self.grad_clip)
+            self._grad_scaler.step(self.optimizer)
+            self._grad_scaler.update()
+        else:
+            loss.backward()
+            nn.utils.clip_grad_norm_(self.online_net.parameters(), max_norm=self.grad_clip)
+            self.optimizer.step()
         self.sync_ema()
 
         self.update_steps += 1
@@ -310,6 +339,7 @@ class DDQNAgent:
                 "grad_clip": self.grad_clip,
                 "hard_sync_every": self.hard_sync_every,
                 "ema_decay": self.ema_decay,
+                "use_amp": self.use_amp,
             },
             "update_steps": self.update_steps,
             "metadata": dict(metadata) if metadata is not None else {},

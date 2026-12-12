@@ -106,6 +106,15 @@
 - **Rationale:** During `finetune_9x9`, the agent peaked at **`87.6%`** around episode `215k` (`best_9x9.pt`) before oscillating down toward `~80%` by episode `220k`: `lr=1e-4` and a `100k` buffer with `epsilon=0.01` allowed lethal edge-case patterns to age out of the replay buffer and caused late-stage argmax flips. Expanding the `int8` buffer to `500k` (~40 MB RAM), keeping `15%` mine-hit oversampling + `0.03` exploration, lowering LR to `3e-5 -> 5e-6`, and evaluating with `0.999` EMA weights directly stabilizes Q-estimates near `-1.0` without changing the 11-channel FCN architecture.
 - **Alternatives Considered:** Full Proportional Prioritized Experience Replay with SumTree (rejected: higher memory/CPU overhead and extra importance-sampling hyperparameters vs. zero-cost O(1) mine-slot indexing); lowering `epsilon` further to `0.005` (rejected: starves the buffer of fresh lethal boundary examples).
 
+## ADR-014: `16×16` → `16×30` Curriculum Training, `float32`-Guarded CUDA AMP, and `train_every=4`
+- **Phase:** Stage 5 Large-Board (`16×16` → `16×30`) Curriculum
+- **Decision:**
+  1. Add a two-stage curriculum (`configs/board_16x16.yaml` and `configs/board_16x30.yaml`) warm-starting via `--init-from` from `polish_9x9_best.pt` → `best_16x16.pt` → `best_16x30.pt`, retaining `in_channels=11`, `buffer_size=500_000`, `ema_decay=0.999`, and `mine_sample_ratio=0.15`.
+  2. Set `train_every=4` (`--train-every`) and enable safe CUDA mixed precision (`use_amp=True`, `--amp`/`--no-amp`), running only `MinesweeperFCN` forward passes under `bfloat16`/`float16` autocast while casting outputs to `float32` before `-1e9` action masking, Bellman target computation, and `SmoothL1Loss`.
+  3. Set periodic `eval_games=200` on `16×16`/`16×30` during training, reserving `500–1,000` games for post-training verification (`Cell 21`).
+- **Rationale:** Zero-shot evaluation of the `95%`-accurate `9×9` policy hit `52%` on `16×16` (`15.6%` density) and `0%` on `16×30` (`20.6%` density) because `9×9` never exposes interior padding-free tiles or high-density `4–6` clues. Stepping through `16×16` before `16×30` smoothly bridges density and border-padding shifts without losing weight compatibility. Meanwhile, `16×30` (`480` cells) is ~6× more compute-intensive per batch than `9×9`; `train_every=4` + CUDA AMP delivers ~8× wall-clock speedup while `float32` masking prevents `-1e9` overflow in `float16`.
+- **Alternatives Considered:** Training `16×30` directly from scratch with a deeper network or 12th mine-density channel (rejected as first step: discards the converged `9×9` deduction backbone and requires much longer early exploration); running `SmoothL1Loss` and `-1e9` masking in raw `float16` (rejected: `-1e9` overflows `float16` range `[-65504, 65504]`).
+
 ---
 
 ## Template for New Decisions
