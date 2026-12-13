@@ -30,12 +30,24 @@ def evaluate_agent(
     num_mines: int,
     num_games: int = 500,
     seed: int = 42,
+    *,
+    include_mine_density: bool | None = None,
 ) -> dict[str, Any]:
     """Evaluate an agent deterministically across `num_games` fixed-seed episodes."""
     if num_games <= 0:
         raise ValueError(f"num_games must be positive, got {num_games}")
 
-    env = MinesweeperEnv(rows=rows, cols=cols, num_mines=num_mines)
+    use_density = (
+        bool(include_mine_density)
+        if include_mine_density is not None
+        else bool(getattr(agent_fn, "include_mine_density", False))
+    )
+    env = MinesweeperEnv(
+        rows=rows,
+        cols=cols,
+        num_mines=num_mines,
+        include_mine_density=use_density,
+    )
     wins = 0
     total_steps = 0
     safe_cleared_pcts: list[float] = []
@@ -95,6 +107,8 @@ def evaluate_agent(
 def load_checkpoint_policy(
     checkpoint_path: str | Path,
     device: str = "auto",
+    *,
+    tta: bool = False,
 ) -> tuple[Callable[[np.ndarray, dict[str, Any]], int], dict[str, Any]]:
     """Lazily load a ``.pt`` checkpoint into a greedy ``DDQNAgent`` policy and metadata."""
     ckpt_path = Path(checkpoint_path)
@@ -107,27 +121,32 @@ def load_checkpoint_policy(
 
     raw = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     model_cfg = raw.get("config") or {}
+    in_channels = int(model_cfg.get("in_channels", 11))
     agent = DDQNAgent(
-        in_channels=int(model_cfg.get("in_channels", 11)),
+        in_channels=in_channels,
         hidden_channels=int(model_cfg.get("hidden_channels", 128)),
         num_layers=int(model_cfg.get("num_layers", 5)),
+        arch=str(model_cfg.get("arch", "fcn")),
         device=device,
     )
     metadata = agent.load_checkpoint(ckpt_path, weights_only=True)
     agent.online_net.eval()
 
     def greedy_policy(obs: np.ndarray, info: dict[str, Any]) -> int:
-        return agent.select_action(obs, info["action_mask"], epsilon=0.0)
+        return agent.select_action(obs, info["action_mask"], epsilon=0.0, tta=tta)
 
+    greedy_policy.include_mine_density = in_channels == 12  # type: ignore[attr-defined]
     return greedy_policy, metadata
 
 
 def load_checkpoint_agent(
     checkpoint_path: str | Path,
     device: str = "auto",
+    *,
+    tta: bool = False,
 ) -> Callable[[np.ndarray, dict[str, Any]], int]:
     """Lazily load a ``.pt`` checkpoint into a greedy evaluation callable."""
-    policy, _ = load_checkpoint_policy(checkpoint_path, device=device)
+    policy, _ = load_checkpoint_policy(checkpoint_path, device=device, tta=tta)
     return policy
 
 
@@ -136,6 +155,7 @@ def _resolve_agent(
     *,
     seed: int = 42,
     device: str = "auto",
+    tta: bool = False,
 ) -> tuple[str, Callable[[np.ndarray, dict[str, Any]], int]]:
     spec_str = str(agent_spec)
     if spec_str == "random":
@@ -148,8 +168,9 @@ def _resolve_agent(
         raise ValueError(
             f"Unknown agent {spec_str!r}: expected 'random', 'heuristic', or a .pt checkpoint path."
         )
-    agent_fn = load_checkpoint_agent(ckpt_path, device=device)
-    return ckpt_path.name, agent_fn
+    agent_fn = load_checkpoint_agent(ckpt_path, device=device, tta=tta)
+    label = f"{ckpt_path.name} [TTA]" if tta else ckpt_path.name
+    return label, agent_fn
 
 
 def run_zero_shot_suite(
@@ -158,9 +179,11 @@ def run_zero_shot_suite(
     seed: int = 42,
     device: str = "auto",
     boards: tuple[str, ...] | list[str] = BOARD_ORDER,
+    *,
+    tta: bool = False,
 ) -> dict[str, dict[str, dict[str, Any]]]:
     """Evaluate an agent alongside ``heuristic`` and ``random`` baselines across boards."""
-    agent_label, agent_fn = _resolve_agent(agent_spec, seed=seed, device=device)
+    agent_label, agent_fn = _resolve_agent(agent_spec, seed=seed, device=device, tta=tta)
     suite: dict[str, dict[str, dict[str, Any]]] = {}
 
     for board_name in boards:
@@ -263,6 +286,11 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=["auto", "cpu", "cuda"],
         help="Compute device for .pt checkpoints (default: auto).",
     )
+    parser.add_argument(
+        "--tta",
+        action="store_true",
+        help="Average Q-values over D4 board symmetries at inference time (Test-Time Augmentation).",
+    )
     return parser
 
 
@@ -271,7 +299,9 @@ def main(argv: list[str] | None = None) -> list[dict[str, Any]]:
     args = parser.parse_args(argv)
 
     if args.zero_shot_suite:
-        agent_label, _ = _resolve_agent(args.agent, seed=args.seed, device=args.device)
+        agent_label, _ = _resolve_agent(
+            args.agent, seed=args.seed, device=args.device, tta=args.tta
+        )
         boards = list(dict.fromkeys(args.boards)) if args.boards else list(BOARD_ORDER)
         suite = run_zero_shot_suite(
             args.agent,
@@ -279,6 +309,7 @@ def main(argv: list[str] | None = None) -> list[dict[str, Any]]:
             seed=args.seed,
             device=args.device,
             boards=boards,
+            tta=args.tta,
         )
         print(
             format_zero_shot_table(
@@ -295,7 +326,9 @@ def main(argv: list[str] | None = None) -> list[dict[str, Any]]:
         ]
 
     target_boards = list(dict.fromkeys(args.boards)) if args.boards else [args.board]
-    agent_label, agent_fn = _resolve_agent(args.agent, seed=args.seed, device=args.device)
+    agent_label, agent_fn = _resolve_agent(
+        args.agent, seed=args.seed, device=args.device, tta=args.tta
+    )
 
     results: list[dict[str, Any]] = []
     for board_name in target_boards:

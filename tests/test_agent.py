@@ -581,3 +581,54 @@ def test_ddqn_agent_use_amp_cpu_fallback_safe(tmp_path: Path) -> None:
     agent.save_checkpoint(ckpt_path)
     raw = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     assert raw["hyperparams"]["use_amp"] is False
+
+
+def test_resnet_v2_12ch_invariance_and_d4_tta_equivariance(tmp_path: Path) -> None:
+    from src.agent import MinesweeperResNetFCN, build_network
+
+    net = build_network(in_channels=12, hidden_channels=32, num_layers=3, arch="resnet")
+    assert isinstance(net, MinesweeperResNetFCN)
+    assert net.config == {
+        "arch": "resnet",
+        "in_channels": 12,
+        "hidden_channels": 32,
+        "num_layers": 3,
+    }
+    for m in net.modules():
+        assert not isinstance(m, (nn.BatchNorm2d, nn.MaxPool2d, nn.AvgPool2d, nn.Linear))
+
+    rng = np.random.default_rng(19)
+    for b, r, c in ((1, 6, 6), (2, 9, 9), (1, 16, 16), (2, 16, 30)):
+        x = torch.from_numpy(rng.uniform(0.0, 1.0, size=(b, 12, r, c)).astype(np.float32))
+        out = net(x)
+        assert out.shape == (b, r * c)
+        assert torch.isfinite(out).all()
+
+    # Batch 12-ch encoding matches single encode_board bit-for-bit
+    env = MinesweeperEnv(rows=6, cols=6, num_mines=5, include_mine_density=True)
+    env.reset(seed=3)
+    obs_single, _, _, _, info = env.step(14)
+    obs_batch = encode_boards_batch(
+        info["board"][None, ...], num_mines=5, include_mine_density=True
+    )
+    np.testing.assert_array_equal(obs_batch[0], obs_single)
+
+    # TTA exact D4 equivariance on square (6x6) and rectangular (6x9) boards
+    agent = DDQNAgent(in_channels=12, hidden_channels=16, num_layers=2, arch="resnet", device="cpu")
+    agent.online_net.eval()
+    for rows, cols, symmetries in (
+        (6, 6, [(1, False), (2, True), (3, True)]),
+        (6, 9, [(0, True), (2, False), (2, True)]),
+    ):
+        board = np.full((rows, cols), -1, dtype=np.int8)
+        board[0, 1] = 2
+        board[2, 3] = 1
+        obs_orig = encode_board(board, num_mines=5, include_mine_density=True)
+        q_orig = agent.predict_q_values(obs_orig, tta=True).reshape(rows, cols)
+
+        for k, flip in symmetries:
+            t_board = apply_d4_board(board, k=k, flip=flip)
+            obs_t = encode_board(t_board, num_mines=5, include_mine_density=True)
+            q_t = agent.predict_q_values(obs_t, tta=True).reshape(rows, cols)
+            expected_q_t = apply_d4_board(q_orig, k=k, flip=flip)
+            np.testing.assert_allclose(q_t, expected_q_t, atol=1e-5, rtol=1e-5)

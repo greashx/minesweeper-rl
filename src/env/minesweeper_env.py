@@ -44,17 +44,29 @@ def compute_frontier_mask(board: np.ndarray) -> np.ndarray:
     return (board == -1) & has_revealed_neighbor
 
 
-def encode_board(board: np.ndarray) -> np.ndarray:
-    """Encode an int8 board (-1 hidden, 0..8 clue) into a fresh (11, H, W) float32 tensor."""
+def encode_board(
+    board: np.ndarray,
+    *,
+    num_mines: int | None = None,
+    include_mine_density: bool = False,
+) -> np.ndarray:
+    """Encode an int8 board (-1 hidden, 0..8 clue) into a fresh (11|12, H, W) float32 tensor."""
     if board.ndim != 2:
         raise ValueError(f"Expected 2D board, got shape {board.shape}")
 
     rows, cols = board.shape
-    encoded = np.zeros((11, rows, cols), dtype=np.float32)
+    num_channels = 12 if include_mine_density else 11
+    encoded = np.zeros((num_channels, rows, cols), dtype=np.float32)
     encoded[0] = (board == -1).astype(np.float32)
     for clue in range(9):
         encoded[clue + 1] = (board == clue).astype(np.float32)
     encoded[10] = compute_frontier_mask(board).astype(np.float32)
+    if include_mine_density:
+        if num_mines is None:
+            raise ValueError("num_mines is required when include_mine_density=True")
+        unrevealed = max(1, int(np.count_nonzero(board == -1)))
+        density = float(np.clip(float(num_mines) / float(unrevealed), 0.0, 1.0))
+        encoded[11].fill(density)
     return encoded
 
 
@@ -69,6 +81,7 @@ class MinesweeperEnv(gym.Env):
         cols: int = 9,
         num_mines: int = 10,
         render_mode: str | None = None,
+        include_mine_density: bool = False,
     ) -> None:
         super().__init__()
         if rows < 2 or cols < 2:
@@ -84,12 +97,14 @@ class MinesweeperEnv(gym.Env):
         self.cols = int(cols)
         self.num_mines = int(num_mines)
         self.render_mode = render_mode
+        self.include_mine_density = bool(include_mine_density)
         self.safe_total = self.rows * self.cols - self.num_mines
 
+        num_channels = 12 if self.include_mine_density else 11
         self.observation_space = spaces.Box(
             low=0.0,
             high=1.0,
-            shape=(11, self.rows, self.cols),
+            shape=(num_channels, self.rows, self.cols),
             dtype=np.float32,
         )
         self.action_space = spaces.Discrete(self.rows * self.cols)
@@ -101,6 +116,13 @@ class MinesweeperEnv(gym.Env):
         self.step_count = 0
         self.status = "playing"
         self.safe_cleared = 0
+
+    def _encode_obs(self) -> np.ndarray:
+        return encode_board(
+            self.board,
+            num_mines=self.num_mines,
+            include_mine_density=self.include_mine_density,
+        )
 
     def reset(
         self,
@@ -117,7 +139,7 @@ class MinesweeperEnv(gym.Env):
         self.step_count = 0
         self.status = "playing"
         self.safe_cleared = 0
-        return encode_board(self.board), self._build_info()
+        return self._encode_obs(), self._build_info()
 
     def set_mines(self, mines: np.ndarray) -> None:
         """Set a custom mine layout for controlled testing or snapshot restoration."""
@@ -223,7 +245,7 @@ class MinesweeperEnv(gym.Env):
 
         if self.status != "playing":
             return (
-                encode_board(self.board),
+                self._encode_obs(),
                 0.0,
                 True,
                 False,
@@ -233,7 +255,7 @@ class MinesweeperEnv(gym.Env):
         r, c = divmod(action_int, self.cols)
         if self.board[r, c] != -1:
             return (
-                encode_board(self.board),
+                self._encode_obs(),
                 0.0,
                 False,
                 False,
@@ -250,7 +272,7 @@ class MinesweeperEnv(gym.Env):
         if self.mines[r, c]:
             self.status = "lost"
             return (
-                encode_board(self.board),
+                self._encode_obs(),
                 -1.0,
                 True,
                 False,
@@ -275,7 +297,7 @@ class MinesweeperEnv(gym.Env):
             terminated = False
 
         return (
-            encode_board(self.board),
+            self._encode_obs(),
             float(reward),
             bool(terminated),
             False,

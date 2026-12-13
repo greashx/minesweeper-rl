@@ -98,6 +98,31 @@ def test_yaml_configs_load_valid_types() -> None:
         assert cfg_big["training"]["ema_decay"] == pytest.approx(0.999)
         assert cfg_big["training"]["mine_sample_ratio"] == pytest.approx(0.15)
 
+    for fname, r, c, m, gamma in (
+        ("v2_resnet_9x9.yaml", 9, 9, 10, 0.30),
+        ("v2_resnet_16x16.yaml", 16, 16, 40, 0.35),
+        ("v2_resnet_16x30.yaml", 16, 30, 99, 0.35),
+    ):
+        cfg_v2 = yaml.safe_load((PROJECT_ROOT / "configs" / fname).read_text(encoding="utf-8"))
+        assert cfg_v2["board"] == {"rows": r, "cols": c, "num_mines": m}
+        assert cfg_v2["model"] == {
+            "arch": "resnet",
+            "in_channels": 12,
+            "hidden_channels": 128,
+            "num_layers": 8,
+        }
+        assert cfg_v2["training"]["gamma"] == pytest.approx(gamma)
+        assert cfg_v2["training"]["use_amp"] is True
+        assert cfg_v2["training"]["buffer_size"] == 500000
+
+    env_12 = MinesweeperEnv(rows=6, cols=6, num_mines=5, include_mine_density=True)
+    obs12, info12 = env_12.reset(seed=7)
+    assert obs12.shape == (12, 6, 6)
+    assert np.allclose(obs12[11], 5.0 / 36.0)
+    obs12_next, _, _, _, info12_next = env_12.step(14)
+    unrev = max(1, int(np.count_nonzero(info12_next["board"] == -1)))
+    assert np.allclose(obs12_next[11], np.clip(5.0 / unrev, 0.0, 1.0))
+
 
 def test_env_constructor_validation() -> None:
     with pytest.raises(ValueError):

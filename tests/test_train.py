@@ -655,3 +655,78 @@ def test_train_curriculum_16x30_init_from_9x9_and_train_every_amp(tmp_path: Path
         rows = list(csv.reader(fh))
     assert len(rows) == 2
     assert all(math.isfinite(float(x)) for x in rows[1])
+
+
+def test_train_v2_resnet_12ch_curriculum_and_tta_evaluate(tmp_path: Path) -> None:
+    from src.evaluate import main as eval_main
+
+    cfg_v2_9 = _write_test_config(
+        tmp_path,
+        name="v2_9x9.yaml",
+        rows=9,
+        cols=9,
+        num_mines=10,
+        episodes=3,
+        eval_every=3,
+        eval_games=2,
+        checkpoint_every=3,
+        tensorboard=False,
+    )
+    raw_9 = yaml.safe_load(cfg_v2_9.read_text(encoding="utf-8"))
+    raw_9["model"] = {"arch": "resnet", "in_channels": 12, "hidden_channels": 16, "num_layers": 2}
+    cfg_v2_9.write_text(yaml.safe_dump(raw_9, sort_keys=False), encoding="utf-8")
+
+    main(["--config", str(cfg_v2_9), "--device", "cpu", "--run-name", "v2_9x9"])
+    ckpt_9 = tmp_path / "checkpoints" / "v2_9x9_best.pt"
+    assert ckpt_9.is_file()
+
+    cfg_v2_30 = _write_test_config(
+        tmp_path,
+        name="v2_16x30.yaml",
+        rows=16,
+        cols=30,
+        num_mines=99,
+        episodes=3,
+        eval_every=3,
+        eval_games=2,
+        checkpoint_every=3,
+        tensorboard=False,
+    )
+    raw_30 = yaml.safe_load(cfg_v2_30.read_text(encoding="utf-8"))
+    raw_30["model"] = {"arch": "resnet", "in_channels": 12, "hidden_channels": 16, "num_layers": 2}
+    cfg_v2_30.write_text(yaml.safe_dump(raw_30, sort_keys=False), encoding="utf-8")
+
+    summary = main(
+        [
+            "--config",
+            str(cfg_v2_30),
+            "--init-from",
+            str(ckpt_9),
+            "--train-every",
+            "4",
+            "--device",
+            "cpu",
+            "--run-name",
+            "v2_16x30",
+        ]
+    )
+    assert summary["last_episode"] == 3
+    ckpt_30 = tmp_path / "checkpoints" / "v2_16x30_best.pt"
+    assert ckpt_30.is_file()
+
+    eval_res = eval_main(
+        [
+            "--agent",
+            str(ckpt_30),
+            "--boards",
+            "9x9",
+            "16x30",
+            "--games",
+            "2",
+            "--device",
+            "cpu",
+            "--tta",
+        ]
+    )
+    assert [r["board"] for r in eval_res] == ["9x9", "16x30"]
+    assert all(math.isfinite(r["win_rate"]) for r in eval_res)

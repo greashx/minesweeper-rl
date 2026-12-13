@@ -11,7 +11,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from src.agent.network import MinesweeperFCN
+from src.agent.network import build_network
 
 INVALID_ACTION_VALUE: float = -1e9
 
@@ -40,6 +40,7 @@ class DDQNAgent:
         hard_sync_every: int | None = None,
         ema_decay: float | None = None,
         use_amp: bool = False,
+        arch: str = "fcn",
         device: str | torch.device = "auto",
     ) -> None:
         if lr <= 0.0:
@@ -62,6 +63,7 @@ class DDQNAgent:
         self.grad_clip = float(grad_clip)
         self.hard_sync_every = int(hard_sync_every) if hard_sync_every is not None else None
         self.ema_decay = float(ema_decay) if ema_decay is not None else None
+        self.arch = str(arch).lower()
         self.use_amp = bool(use_amp) and self.device.type == "cuda"
         if self.use_amp:
             self._amp_dtype: torch.dtype | None = (
@@ -74,27 +76,30 @@ class DDQNAgent:
             self._amp_dtype = None
             self._grad_scaler = None
 
-        self.online_net = MinesweeperFCN(
+        self.online_net = build_network(
             in_channels=in_channels,
             hidden_channels=hidden_channels,
             num_layers=num_layers,
+            arch=self.arch,
         ).to(self.device)
-        self.target_net = MinesweeperFCN(
+        self.target_net = build_network(
             in_channels=in_channels,
             hidden_channels=hidden_channels,
             num_layers=num_layers,
+            arch=self.arch,
         ).to(self.device)
         self.sync_target_hard()
         self.target_net.eval()
         for param in self.target_net.parameters():
             param.requires_grad_(False)
 
-        self.ema_net: MinesweeperFCN | None = None
+        self.ema_net: nn.Module | None = None
         if self.ema_decay is not None:
-            self.ema_net = MinesweeperFCN(
+            self.ema_net = build_network(
                 in_channels=in_channels,
                 hidden_channels=hidden_channels,
                 num_layers=num_layers,
+                arch=self.arch,
             ).to(self.device)
             self.sync_ema_hard()
 
@@ -116,12 +121,50 @@ class DDQNAgent:
             )
         return tensor
 
+    def _predict_q_tensor(
+        self,
+        net: nn.Module,
+        obs_t: torch.Tensor,
+        *,
+        tta: bool = False,
+    ) -> torch.Tensor:
+        """Compute flattened ``(H * W,)`` float32 Q-values, optionally averaging D4 symmetries."""
+        if not tta:
+            return net(obs_t).float().squeeze(0)
+
+        _, _, rows, cols = obs_t.shape
+        rotations = (0, 1, 2, 3) if rows == cols else (0, 2)
+        symmetries = [(k, flip) for k in rotations for flip in (False, True)]
+
+        base = obs_t.squeeze(0)  # (C, H, W)
+        views: list[torch.Tensor] = []
+        for k, flip in symmetries:
+            v = torch.rot90(base, k=k, dims=(-2, -1)) if k != 0 else base
+            if flip:
+                v = torch.flip(v, dims=(-1,))
+            views.append(v)
+
+        batch_views = torch.stack(views, dim=0)  # (S, C, H, W)
+        q_batch = net(batch_views).float().view(len(symmetries), rows, cols)
+
+        inv_maps: list[torch.Tensor] = []
+        for idx, (k, flip) in enumerate(symmetries):
+            q_map = q_batch[idx]
+            if flip:
+                q_map = torch.flip(q_map, dims=(-1,))
+            if k != 0:
+                q_map = torch.rot90(q_map, k=(4 - k) % 4, dims=(-2, -1))
+            inv_maps.append(q_map)
+
+        return torch.stack(inv_maps, dim=0).mean(dim=0).reshape(-1)
+
     def predict_q_values(
         self,
         obs: np.ndarray | torch.Tensor,
         action_mask: np.ndarray | None = None,
         *,
         use_ema: bool = False,
+        tta: bool = False,
     ) -> np.ndarray:
         """Return raw flattened Q-values ``(H * W,)`` on CPU under ``torch.no_grad()``."""
         obs_t = self._to_obs_batch(obs)
@@ -135,7 +178,7 @@ class DDQNAgent:
 
         net = self.ema_net if (use_ema and self.ema_net is not None) else self.online_net
         with torch.no_grad():
-            q_values = net(obs_t).squeeze(0)
+            q_values = self._predict_q_tensor(net, obs_t, tta=tta)
         return q_values.detach().cpu().numpy().astype(np.float32, copy=False)
 
     def select_action(
@@ -146,6 +189,7 @@ class DDQNAgent:
         rng: np.random.Generator | None = None,
         *,
         use_ema: bool = False,
+        tta: bool = False,
     ) -> int:
         """Select a valid action using masked epsilon-greedy over ``online_net`` or ``ema_net``."""
         if not (0.0 <= epsilon <= 1.0):
@@ -166,12 +210,14 @@ class DDQNAgent:
             raise ValueError(
                 f"action_mask length {mask_flat.shape[0]} does not match H*W={expected_actions}"
             )
-        mask_t = torch.from_numpy(mask_flat).to(device=self.device, dtype=torch.bool).unsqueeze(0)
+        mask_t = torch.from_numpy(mask_flat).to(device=self.device, dtype=torch.bool)
 
         net = self.ema_net if (use_ema and self.ema_net is not None) else self.online_net
         with torch.no_grad():
-            q_values = net(obs_t).masked_fill(~mask_t, INVALID_ACTION_VALUE)
-            return int(q_values.argmax(dim=1).item())
+            q_values = self._predict_q_tensor(net, obs_t, tta=tta).masked_fill(
+                ~mask_t, INVALID_ACTION_VALUE
+            )
+            return int(q_values.argmax(dim=0).item())
 
     def _autocast_ctx(self) -> Any:
         if self.use_amp and self._amp_dtype is not None:
@@ -362,11 +408,17 @@ class DDQNAgent:
 
         checkpoint = torch.load(ckpt_path, map_location=self.device, weights_only=False)
         saved_config = checkpoint.get("config")
-        if saved_config is not None and saved_config != self.online_net.config:
-            raise ValueError(
-                f"Checkpoint config {saved_config} does not match agent config "
-                f"{self.online_net.config}"
-            )
+        if saved_config is not None:
+            norm_saved = {**saved_config, "arch": str(saved_config.get("arch", "fcn")).lower()}
+            norm_cur = {
+                **self.online_net.config,
+                "arch": str(self.online_net.config.get("arch", "fcn")).lower(),
+            }
+            if norm_saved != norm_cur:
+                raise ValueError(
+                    f"Checkpoint config {saved_config} does not match agent config "
+                    f"{self.online_net.config}"
+                )
 
         self.online_net.load_state_dict(checkpoint["model_state_dict"])
         if weights_only:

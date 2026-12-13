@@ -168,6 +168,8 @@ def train(
     in_channels = int(model_cfg.get("in_channels", 11))
     hidden_channels = int(model_cfg.get("hidden_channels", 128))
     num_layers = int(model_cfg.get("num_layers", 5))
+    arch = str(model_cfg.get("arch", "fcn")).lower()
+    include_mine_density = in_channels == 12
 
     configured_episodes = int(train_cfg["episodes"])
     seed = int(train_cfg.get("seed", 42))
@@ -218,8 +220,19 @@ def train(
     action_rng = np.random.default_rng(seed)
     sample_rng = np.random.default_rng(seed + 1)
 
-    env = MinesweeperEnv(rows=rows, cols=cols, num_mines=num_mines)
-    buffer = ReplayBuffer(capacity=buffer_size, rows=rows, cols=cols)
+    env = MinesweeperEnv(
+        rows=rows,
+        cols=cols,
+        num_mines=num_mines,
+        include_mine_density=include_mine_density,
+    )
+    buffer = ReplayBuffer(
+        capacity=buffer_size,
+        rows=rows,
+        cols=cols,
+        num_mines=num_mines,
+        include_mine_density=include_mine_density,
+    )
     agent = DDQNAgent(
         in_channels=in_channels,
         hidden_channels=hidden_channels,
@@ -231,6 +244,7 @@ def train(
         hard_sync_every=hard_sync_every,
         ema_decay=ema_decay,
         use_amp=use_amp,
+        arch=arch,
         device=device,
     )
 
@@ -330,6 +344,7 @@ def train(
     ) -> dict[str, Any]:
         return {
             "run_name": resolved_run_name,
+            "arch": arch,
             "episode": int(episode_num),
             "total_steps": int(steps_count),
             "epsilon": float(eps_val),
@@ -440,6 +455,7 @@ def train(
                     num_mines=num_mines,
                     num_games=eval_games,
                     seed=eval_seed,
+                    include_mine_density=include_mine_density,
                 )
                 agent.online_net.train()
                 last_eval_metrics = eval_metrics

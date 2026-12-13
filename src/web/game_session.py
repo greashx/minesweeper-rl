@@ -69,6 +69,7 @@ class CheckpointEvaluator:
         mtime_ns: int,
         file_size: int,
         metadata: dict[str, Any] | None = None,
+        include_mine_density: bool = False,
     ) -> None:
         self.name = name
         self._model = model
@@ -76,20 +77,35 @@ class CheckpointEvaluator:
         self.mtime_ns = int(mtime_ns)
         self.file_size = int(file_size)
         self.metadata = dict(metadata) if metadata is not None else {}
-        self._last_board_key: tuple[tuple[int, int], bytes] | None = None
+        self.include_mine_density = bool(include_mine_density)
+        board_meta = self.metadata.get("board")
+        self._num_mines: int | None = (
+            int(board_meta["num_mines"])
+            if isinstance(board_meta, dict) and "num_mines" in board_meta
+            else None
+        )
+        self._last_board_key: tuple[tuple[int, int], int | None, bytes] | None = None
         self._last_q_2d: np.ndarray | None = None
+
+    def set_num_mines(self, num_mines: int) -> None:
+        self._num_mines = int(num_mines)
 
     def _predict_q_2d(self, board: np.ndarray) -> np.ndarray:
         """Run a CPU ``torch.no_grad()`` forward pass, reusing the last board result."""
         board_arr = np.ascontiguousarray(board, dtype=np.int8)
         rows, cols = board_arr.shape
-        cache_key = ((int(rows), int(cols)), board_arr.tobytes())
+        mine_count = self._num_mines if self.include_mine_density else None
+        cache_key = ((int(rows), int(cols)), mine_count, board_arr.tobytes())
         if self._last_board_key == cache_key and self._last_q_2d is not None:
             return self._last_q_2d
 
         import torch
 
-        obs = encode_board(board_arr)
+        obs = encode_board(
+            board_arr,
+            num_mines=mine_count if mine_count is not None else max(1, (rows * cols) // 8),
+            include_mine_density=self.include_mine_density,
+        )
         obs_t = torch.from_numpy(obs).unsqueeze(0)
         with torch.no_grad():
             q_flat = self._model(obs_t).squeeze(0).cpu().numpy()
@@ -155,7 +171,7 @@ def load_checkpoint_evaluator(
             return cached[2]
 
     import torch
-    from src.agent.network import MinesweeperFCN
+    from src.agent.network import build_network
 
     try:
         checkpoint = torch.load(resolved, map_location="cpu", weights_only=False)
@@ -172,10 +188,12 @@ def load_checkpoint_evaluator(
         in_channels = int(cfg.get("in_channels", 11))
         hidden_channels = int(cfg.get("hidden_channels", 128))
         num_layers = int(cfg.get("num_layers", 5))
-        model = MinesweeperFCN(
+        arch = str(cfg.get("arch", "fcn"))
+        model = build_network(
             in_channels=in_channels,
             hidden_channels=hidden_channels,
             num_layers=num_layers,
+            arch=arch,
         )
         model.load_state_dict(checkpoint["model_state_dict"])
     except Exception as exc:
@@ -194,6 +212,7 @@ def load_checkpoint_evaluator(
         mtime_ns=mtime_ns,
         file_size=file_size,
         metadata=checkpoint.get("metadata"),
+        include_mine_density=(in_channels == 12),
     )
     with _CHECKPOINT_CACHE_LOCK:
         _CHECKPOINT_CACHE[resolved] = (mtime_ns, file_size, evaluator)
@@ -307,6 +326,8 @@ class GameSession:
         new_env.reset(seed=seed)
 
         self.evaluator = evaluator
+        if isinstance(self.evaluator, CheckpointEvaluator):
+            self.evaluator.set_num_mines(target_mines)
         self.model_name = target_model
         self.seed = seed
         self.env = new_env

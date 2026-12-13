@@ -115,6 +115,15 @@
 - **Rationale:** Zero-shot evaluation of the `95%`-accurate `9×9` policy hit `52%` on `16×16` (`15.6%` density) and `0%` on `16×30` (`20.6%` density) because `9×9` never exposes interior padding-free tiles or high-density `4–6` clues. Stepping through `16×16` before `16×30` smoothly bridges density and border-padding shifts without losing weight compatibility. Meanwhile, `16×30` (`480` cells) is ~6× more compute-intensive per batch than `9×9`; `train_every=4` + CUDA AMP delivers ~8× wall-clock speedup while `float32` masking prevents `-1e9` overflow in `float16`.
 - **Alternatives Considered:** Training `16×30` directly from scratch with a deeper network or 12th mine-density channel (rejected as first step: discards the converged `9×9` deduction backbone and requires much longer early exploration); running `SmoothL1Loss` and `-1e9` masking in raw `float16` (rejected: `-1e9` overflows `float16` range `[-65504, 65504]`).
 
+## ADR-015: Batched $D_4$ Test-Time Augmentation (TTA) and v2 Residual FCN with 12th Global Mine-Density Channel
+- **Phase:** v2 Architecture & Inference Optimization
+- **Decision:**
+  1. Add batched $D_4$ Test-Time Augmentation (`tta=True` in `DDQNAgent.predict_q_values`/`select_action` and `--tta` in `src/evaluate.py`), running all shape-preserving symmetries (`8` on square, `4` on rectangular) in a single batched forward pass and averaging inverted Q-maps before `argmax`.
+  2. Add an opt-in 12th global mine-density channel (`clip(num_mines / max(1, unrevealed), 0, 1)`, zero hidden-state leakage, zero extra `int8` replay buffer RAM) across `MinesweeperEnv`, `encode_board`, `ReplayBuffer`, `src/train.py`, `src/evaluate.py`, and `CheckpointEvaluator`.
+  3. Add `MinesweeperResNetFCN` (`arch="resnet"`, `8` `ResidualBlock`s = `17` conv layers, `35×35` RF, no pooling/BatchNorm), `configs/v2_resnet_{9x9,16x16,16x30}.yaml` (`gamma: 0.30–0.35`), and a dedicated `notebooks/train_v2_colab.ipynb` using isolated Drive storage (`/content/drive/MyDrive/minesweeper_rl_v2`).
+- **Rationale:** v1 `best_16x30.pt` reached `100%` (50/50) on `9×9`, `76%` on `16×16`, and `21%` peak on `16×30`, but its `11×11` receptive field and 11-channel input cannot propagate constraint chains >5 tiles or observe board-wide mine density. TTA yields an immediate zero-retraining stability boost on v1, while v2's `35×35` ResNet + 12th density channel + higher $\gamma$ targets Expert `16×30` ceilings without breaking any v1 checkpoints or tests.
+- **Alternatives Considered:** Adding BatchNorm to `ResidualBlock` (rejected: non-stationary batch stats destabilize bootstrapped Q-targets); overwriting v1 checkpoints in the same Drive directory (rejected: isolated `minesweeper_rl_v2` preserves all v1 artifacts).
+
 ---
 
 ## Template for New Decisions

@@ -5,22 +5,31 @@ from __future__ import annotations
 import numpy as np
 
 
-def encode_boards_batch(boards: np.ndarray) -> np.ndarray:
+def encode_boards_batch(
+    boards: np.ndarray,
+    *,
+    num_mines: int | None = None,
+    include_mine_density: bool = False,
+) -> np.ndarray:
     """Vectorized batch encoder matching ``src.env.minesweeper_env.encode_board``.
 
     Args:
         boards: Integer array of shape ``(B, H, W)`` with ``-1`` for hidden cells and ``0..8``
             for revealed clues.
+        num_mines: Total mines on the board (required when ``include_mine_density=True``).
+        include_mine_density: When True, appends channel 11 with global mine density
+            ``clip(num_mines / max(1, unrevealed), 0, 1)``.
 
     Returns:
-        ``np.float32`` tensor of shape ``(B, 11, H, W)``.
+        ``np.float32`` tensor of shape ``(B, 11, H, W)`` or ``(B, 12, H, W)``.
     """
     arr = np.asarray(boards)
     if arr.ndim != 3:
         raise ValueError(f"Expected 3D batch of boards (B, H, W), got shape {arr.shape}")
 
     batch_size, rows, cols = arr.shape
-    encoded = np.zeros((batch_size, 11, rows, cols), dtype=np.float32)
+    num_channels = 12 if include_mine_density else 11
+    encoded = np.zeros((batch_size, num_channels, rows, cols), dtype=np.float32)
     encoded[:, 0] = (arr == -1).astype(np.float32)
     for clue in range(9):
         encoded[:, clue + 1] = (arr == clue).astype(np.float32)
@@ -44,6 +53,13 @@ def encode_boards_batch(boards: np.ndarray) -> np.ndarray:
             | padded[:, 2:, 2:]
         )
         encoded[:, 10] = ((arr == -1) & has_revealed_neighbor).astype(np.float32)
+
+    if include_mine_density:
+        if num_mines is None:
+            raise ValueError("num_mines is required when include_mine_density=True")
+        unrevealed = np.maximum(1, (arr == -1).sum(axis=(1, 2))).astype(np.float32)
+        density = np.clip(float(num_mines) / unrevealed, 0.0, 1.0)
+        encoded[:, 11] = density[:, None, None]
 
     return encoded
 
@@ -110,15 +126,27 @@ def transform_d4_action(
 class ReplayBuffer:
     """Fixed-capacity ``int8`` ring buffer with on-the-fly encoding and D4 augmentation."""
 
-    def __init__(self, capacity: int = 100_000, rows: int = 9, cols: int = 9) -> None:
+    def __init__(
+        self,
+        capacity: int = 100_000,
+        rows: int = 9,
+        cols: int = 9,
+        *,
+        num_mines: int | None = None,
+        include_mine_density: bool = False,
+    ) -> None:
         if capacity < 1:
             raise ValueError(f"capacity must be >= 1, got {capacity}")
         if rows < 2 or cols < 2:
             raise ValueError(f"rows and cols must be >= 2, got ({rows}, {cols})")
+        if include_mine_density and num_mines is None:
+            raise ValueError("num_mines is required when include_mine_density=True")
 
         self.capacity = int(capacity)
         self.rows = int(rows)
         self.cols = int(cols)
+        self.num_mines = int(num_mines) if num_mines is not None else None
+        self.include_mine_density = bool(include_mine_density)
         self.num_actions = self.rows * self.cols
 
         self.states = np.empty((self.capacity, self.rows, self.cols), dtype=np.int8)
@@ -253,8 +281,16 @@ class ReplayBuffer:
                         flip=flip,
                     )
 
-        obs = encode_boards_batch(states)
-        next_obs = encode_boards_batch(next_states)
+        obs = encode_boards_batch(
+            states,
+            num_mines=self.num_mines,
+            include_mine_density=self.include_mine_density,
+        )
+        next_obs = encode_boards_batch(
+            next_states,
+            num_mines=self.num_mines,
+            include_mine_density=self.include_mine_density,
+        )
         next_masks = (next_states == -1).reshape(batch_size, self.num_actions)
 
         return {
