@@ -100,8 +100,8 @@ def test_yaml_configs_load_valid_types() -> None:
 
     for fname, r, c, m, gamma in (
         ("v2_resnet_9x9.yaml", 9, 9, 10, 0.30),
-        ("v2_resnet_16x16.yaml", 16, 16, 40, 0.35),
-        ("v2_resnet_16x30.yaml", 16, 30, 99, 0.35),
+        ("v2_resnet_16x16.yaml", 16, 16, 40, 0.30),
+        ("v2_resnet_16x30.yaml", 16, 30, 99, 0.30),
     ):
         cfg_v2 = yaml.safe_load((PROJECT_ROOT / "configs" / fname).read_text(encoding="utf-8"))
         assert cfg_v2["board"] == {"rows": r, "cols": c, "num_mines": m}

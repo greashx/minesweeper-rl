@@ -17,9 +17,9 @@ training:
   min_buffer_size: 30000
   train_every: 4
   use_amp: true
-  gamma: 0.35
-  lr: 5.0e-5
-  lr_min: 5.0e-6
+  gamma: 0.30
+  lr: 2.0e-5
+  lr_min: 3.0e-6
   lr_schedule: cosine
   lr_patience: 5
   lr_factor: 0.5
@@ -28,7 +28,7 @@ training:
   hard_sync_every: null
   ema_decay: 0.999
   mine_sample_ratio: 0.15
-  eps_start: 0.10
+  eps_start: 0.05
   eps_end: 0.03
   eps_decay_episodes: 20000
   grad_clip: 1.0
