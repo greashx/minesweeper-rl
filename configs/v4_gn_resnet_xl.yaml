@@ -1,0 +1,40 @@
+model:
+  arch: gn_resnet
+  in_channels: 12
+  hidden_channels: 192
+  num_layers: 8
+
+training:
+  total_steps: 80000
+  seed: 9042
+  batch_size: 96
+  use_amp: true
+  lr: 8.0e-4
+  lr_min: 1.0e-5
+  warmup_steps: 1000
+  weight_decay: 1.0e-4
+  grad_clip: 1.0
+  ema_decay: 0.9995
+  frontier_weight: 1.0
+  interior_weight: 0.15
+  eps_start: 0.08
+  eps_end: 0.02
+  envs_per_bucket: 24
+  rollout_steps_per_update: 1
+  warmup_rollout_steps: 32
+  buffer_scale: 2.0
+  num_random_buckets: 3
+  random_resample_every: 300
+  bucket_weights: [0.10, 0.20, 0.30, 0.13, 0.14, 0.13]
+
+evaluation:
+  eval_every: 2500
+  eval_games: 300
+  eval_seed: 42
+
+checkpointing:
+  dir: checkpoints
+  checkpoint_every: 10000
+
+logging:
+  csv_dir: logs

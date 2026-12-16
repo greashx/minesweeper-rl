@@ -587,10 +587,16 @@ def train_v3(
 
     # Multi-size parallel buckets: canonical anchors (9x9, 16x16, 16x30) + 1 or 3 staggered random buckets.
     num_random_buckets = int(train_cfg.get("num_random_buckets", 1))
+    buf_scale = max(0.25, float(train_cfg.get("buffer_scale", 1.0)))
+    cap_9 = int(round(40000 * buf_scale))
+    cap_16 = int(round(50000 * buf_scale))
+    cap_30 = int(round(60000 * buf_scale))
+    cap_rand = int(round(6000 * buf_scale))
+
     buckets: list[BoardBucket] = [
-        BoardBucket("9x9", 9, 9, 10, num_envs=envs_per_bucket, capacity=40000, seed=seed + 1),
-        BoardBucket("16x16", 16, 16, 40, num_envs=envs_per_bucket, capacity=50000, seed=seed + 2),
-        BoardBucket("16x30", 16, 30, 99, num_envs=envs_per_bucket, capacity=60000, seed=seed + 3),
+        BoardBucket("9x9", 9, 9, 10, num_envs=envs_per_bucket, capacity=cap_9, seed=seed + 1),
+        BoardBucket("16x16", 16, 16, 40, num_envs=envs_per_bucket, capacity=cap_16, seed=seed + 2),
+        BoardBucket("16x30", 16, 30, 99, num_envs=envs_per_bucket, capacity=cap_30, seed=seed + 3),
     ]
     if num_random_buckets <= 1:
         buckets.append(
@@ -600,7 +606,7 @@ def train_v3(
                 18,
                 36,
                 num_envs=envs_per_bucket,
-                capacity=6000,
+                capacity=cap_rand,
                 seed=seed + 4,
                 is_random=True,
                 min_rows=int(train_cfg.get("rand_min_rows", 6)),
@@ -628,7 +634,7 @@ def train_v3(
                     c0,
                     m0,
                     num_envs=envs_per_bucket,
-                    capacity=6000,
+                    capacity=cap_rand,
                     seed=seed + 4 + r_idx,
                     is_random=True,
                     min_rows=r_lo,
