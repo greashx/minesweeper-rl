@@ -39,7 +39,8 @@ EVAL_BOARDS_DEFAULT: tuple[tuple[str, int, int, int], ...] = (
     ("9x9", 9, 9, 10),
     ("16x16", 16, 16, 40),
     ("16x30", 16, 30, 99),
-    ("12x20", 12, 20, 42),  # Unseen rectangular arbitrary-board benchmark
+    ("12x20", 12, 20, 42),   # Unseen rectangular arbitrary-board benchmark (17.5%)
+    ("24x24", 24, 24, 115),  # Unseen large square benchmark (20.0%, 576 cells)
 )
 
 CSV_COLUMNS: tuple[str, ...] = (
@@ -54,6 +55,7 @@ CSV_COLUMNS: tuple[str, ...] = (
     "win_16x16",
     "win_16x30",
     "win_12x20",
+    "win_24x24",
     "safe_16x30",
     "composite_score",
     "elapsed_sec",
@@ -583,33 +585,68 @@ def train_v3(
             flush=True,
         )
 
-    # 4 multi-size parallel buckets: 9x9, 16x16, 16x30, and domain-randomized arbitrary (H, W, M).
-    buckets = [
+    # Multi-size parallel buckets: canonical anchors (9x9, 16x16, 16x30) + 1 or 3 staggered random buckets.
+    num_random_buckets = int(train_cfg.get("num_random_buckets", 1))
+    buckets: list[BoardBucket] = [
         BoardBucket("9x9", 9, 9, 10, num_envs=envs_per_bucket, capacity=40000, seed=seed + 1),
         BoardBucket("16x16", 16, 16, 40, num_envs=envs_per_bucket, capacity=50000, seed=seed + 2),
         BoardBucket("16x30", 16, 30, 99, num_envs=envs_per_bucket, capacity=60000, seed=seed + 3),
-        BoardBucket(
-            "random",
-            12,
-            18,
-            36,
-            num_envs=envs_per_bucket,
-            capacity=6000,
-            seed=seed + 4,
-            is_random=True,
-            min_rows=int(train_cfg.get("rand_min_rows", 6)),
-            max_rows=int(train_cfg.get("rand_max_rows", 22)),
-            min_cols=int(train_cfg.get("rand_min_cols", 6)),
-            max_cols=int(train_cfg.get("rand_max_cols", 30)),
-            min_density=float(train_cfg.get("rand_min_density", 0.10)),
-            max_density=float(train_cfg.get("rand_max_density", 0.22)),
-        ),
     ]
-    bucket_weights = np.array(
-        train_cfg.get("bucket_weights", [0.15, 0.25, 0.35, 0.25]),
-        dtype=np.float64,
-    )
+    if num_random_buckets <= 1:
+        buckets.append(
+            BoardBucket(
+                "random",
+                12,
+                18,
+                36,
+                num_envs=envs_per_bucket,
+                capacity=6000,
+                seed=seed + 4,
+                is_random=True,
+                min_rows=int(train_cfg.get("rand_min_rows", 6)),
+                max_rows=int(train_cfg.get("rand_max_rows", 22)),
+                min_cols=int(train_cfg.get("rand_min_cols", 6)),
+                max_cols=int(train_cfg.get("rand_max_cols", 30)),
+                min_density=float(train_cfg.get("rand_min_density", 0.10)),
+                max_density=float(train_cfg.get("rand_max_density", 0.22)),
+            )
+        )
+        default_weights = [0.15, 0.25, 0.35, 0.25]
+    else:
+        random_specs = [
+            ("rand_small", 8, 12, 16, 5, 16, 5, 20, 0.08, 0.24),
+            ("rand_large", 20, 24, 96, 14, 28, 14, 32, 0.10, 0.24),
+            ("rand_wide", 10, 26, 46, 6, 26, 6, 36, 0.08, 0.25),
+        ]
+        for r_idx in range(num_random_buckets):
+            spec = random_specs[r_idx % len(random_specs)]
+            b_name, r0, c0, m0, r_lo, r_hi, c_lo, c_hi, d_lo, d_hi = spec
+            buckets.append(
+                BoardBucket(
+                    b_name if r_idx < len(random_specs) else f"{b_name}_{r_idx}",
+                    r0,
+                    c0,
+                    m0,
+                    num_envs=envs_per_bucket,
+                    capacity=6000,
+                    seed=seed + 4 + r_idx,
+                    is_random=True,
+                    min_rows=r_lo,
+                    max_rows=r_hi,
+                    min_cols=c_lo,
+                    max_cols=c_hi,
+                    min_density=d_lo,
+                    max_density=d_hi,
+                )
+            )
+        default_weights = [0.10, 0.20, 0.25] + [0.45 / num_random_buckets] * num_random_buckets
+
+    raw_weights = train_cfg.get("bucket_weights", default_weights)
+    if len(raw_weights) != len(buckets):
+        raw_weights = default_weights
+    bucket_weights = np.array(raw_weights, dtype=np.float64)
     bucket_weights = bucket_weights / bucket_weights.sum()
+    random_buckets = [b for b in buckets if b.is_random]
 
     # Initial buffer fill so every bucket has diverse post-first-click states.
     print(
@@ -654,17 +691,19 @@ def train_v3(
             progress = float(step) / float(max(1, total_steps))
             eps = eps_start + (eps_end - eps_start) * min(1.0, progress)
 
-            # Periodically re-sample the domain-randomized arbitrary-board bucket.
-            if random_resample_every > 0 and step % random_resample_every == 0:
-                rand_bucket = buckets[-1]
-                rand_bucket.resample_random_geometry()
-                rand_bucket.collect_steps(
-                    ema_model,
-                    dev,
-                    num_steps=max(8, warmup_rollout_steps // 2),
-                    epsilon=eps,
-                    amp_dtype=amp_dtype,
-                )
+            # Periodically re-sample domain-randomized arbitrary-board buckets on a staggered cadence.
+            if random_resample_every > 0 and random_buckets:
+                stagger = max(1, random_resample_every // len(random_buckets))
+                for r_idx, rand_bucket in enumerate(random_buckets):
+                    if (step + r_idx * stagger) % random_resample_every == 0:
+                        rand_bucket.resample_random_geometry()
+                        rand_bucket.collect_steps(
+                            ema_model,
+                            dev,
+                            num_steps=max(8, warmup_rollout_steps // 2),
+                            epsilon=eps,
+                            amp_dtype=amp_dtype,
+                        )
 
             # Collect fresh on-policy states across all 4 buckets in parallel batches.
             if rollout_steps_per_update > 0:
@@ -746,8 +785,9 @@ def train_v3(
                 w16 = eval_res["16x16"]["win_rate"]
                 w30 = eval_res["16x30"]["win_rate"]
                 w12 = eval_res["12x20"]["win_rate"]
+                w24 = eval_res["24x24"]["win_rate"]
                 s30 = eval_res["16x30"]["mean_safe_cleared_pct"]
-                composite = 0.20 * w9 + 0.30 * w16 + 0.35 * w30 + 0.15 * w12
+                composite = 0.15 * w9 + 0.25 * w16 + 0.30 * w30 + 0.15 * w12 + 0.15 * w24
 
                 cur_lr = float(optimizer.param_groups[0]["lr"])
                 elapsed = time.perf_counter() - start_time
@@ -766,6 +806,7 @@ def train_v3(
                         f"{w16:.2f}",
                         f"{w30:.2f}",
                         f"{w12:.2f}",
+                        f"{w24:.2f}",
                         f"{s30:.2f}",
                         f"{composite:.3f}",
                         f"{elapsed:.2f}",
@@ -778,6 +819,7 @@ def train_v3(
                     "win_16x16": w16,
                     "win_16x30": w30,
                     "win_12x20": w12,
+                    "win_24x24": w24,
                     "safe_16x30": s30,
                     "composite_score": composite,
                     "train_loss": avg_loss,
@@ -826,7 +868,7 @@ def train_v3(
                     f"LR {cur_lr:.2e} | Loss {avg_loss:.4f} | FBCE {avg_fbce:.4f} | "
                     f"Top1Safe {avg_acc:.2f}% | 9x9 {w9:.1f}% | 16x16 {w16:.1f}% | "
                     f"16x30 {w30:.1f}% (Safe {s30:.1f}%) | 12x20 {w12:.1f}% | "
-                    f"Score {composite:.2f} | {elapsed:.1f}s{marker}",
+                    f"24x24 {w24:.1f}% | Score {composite:.2f} | {elapsed:.1f}s{marker}",
                     flush=True,
                 )
 

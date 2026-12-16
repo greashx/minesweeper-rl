@@ -269,6 +269,24 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Evaluate across all presets (6x6, 9x9, 16x16, 16x30) against baselines.",
     )
     parser.add_argument(
+        "--rows",
+        type=int,
+        default=None,
+        help="Optional custom board row count (must be paired with --cols and --mines).",
+    )
+    parser.add_argument(
+        "--cols",
+        type=int,
+        default=None,
+        help="Optional custom board column count (must be paired with --rows and --mines).",
+    )
+    parser.add_argument(
+        "--mines",
+        type=int,
+        default=None,
+        help="Optional custom board mine count (must be paired with --rows and --cols).",
+    )
+    parser.add_argument(
         "--games",
         type=int,
         default=1000,
@@ -325,14 +343,23 @@ def main(argv: list[str] | None = None) -> list[dict[str, Any]]:
             for label, metrics in board_map.items()
         ]
 
-    target_boards = list(dict.fromkeys(args.boards)) if args.boards else [args.board]
+    custom_dims = (args.rows, args.cols, args.mines)
+    if any(v is not None for v in custom_dims):
+        if not all(v is not None for v in custom_dims):
+            parser.error("--rows, --cols, and --mines must all be specified together")
+        board_specs: list[tuple[str, int, int, int]] = [
+            (f"{args.rows}x{args.cols}", int(args.rows), int(args.cols), int(args.mines))
+        ]
+    else:
+        target_boards = list(dict.fromkeys(args.boards)) if args.boards else [args.board]
+        board_specs = [(b, *BOARD_PRESETS[b]) for b in target_boards]
+
     agent_label, agent_fn = _resolve_agent(
         args.agent, seed=args.seed, device=args.device, tta=args.tta
     )
 
     results: list[dict[str, Any]] = []
-    for board_name in target_boards:
-        rows, cols, num_mines = BOARD_PRESETS[board_name]
+    for board_name, rows, cols, num_mines in board_specs:
         metrics = evaluate_agent(
             agent_fn=agent_fn,
             rows=rows,

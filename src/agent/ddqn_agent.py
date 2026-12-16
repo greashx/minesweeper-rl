@@ -146,7 +146,7 @@ class DDQNAgent:
 
         batch_views = torch.stack(views, dim=0)  # (S, C, H, W)
         q_batch = net(batch_views).float().view(len(symmetries), rows, cols)
-        if self.arch == "gn_resnet":
+        if self.arch in ("gn_resnet", "ln_resnet"):
             # Safety-logit models ensemble cleanly in calibrated probability space.
             q_batch = torch.sigmoid(q_batch)
 

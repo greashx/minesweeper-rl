@@ -3,8 +3,11 @@
 from src.agent.ddqn_agent import INVALID_ACTION_VALUE, DDQNAgent, resolve_device
 from src.agent.network import (
     GNResidualBlock,
+    LayerNorm2d,
+    LNResidualBlock,
     MinesweeperFCN,
     MinesweeperGNResNet,
+    MinesweeperLNResNet,
     MinesweeperResNetFCN,
     ResidualBlock,
     build_network,
@@ -20,8 +23,11 @@ __all__ = [
     "DDQNAgent",
     "GNResidualBlock",
     "INVALID_ACTION_VALUE",
+    "LNResidualBlock",
+    "LayerNorm2d",
     "MinesweeperFCN",
     "MinesweeperGNResNet",
+    "MinesweeperLNResNet",
     "MinesweeperResNetFCN",
     "ReplayBuffer",
     "ResidualBlock",
