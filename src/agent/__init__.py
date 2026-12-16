@@ -1,7 +1,14 @@
 """Minesweeper RL agent components: FCN, D4 replay buffer, and Masked Double DQN."""
 
 from src.agent.ddqn_agent import INVALID_ACTION_VALUE, DDQNAgent, resolve_device
-from src.agent.network import MinesweeperFCN, MinesweeperResNetFCN, ResidualBlock, build_network
+from src.agent.network import (
+    GNResidualBlock,
+    MinesweeperFCN,
+    MinesweeperGNResNet,
+    MinesweeperResNetFCN,
+    ResidualBlock,
+    build_network,
+)
 from src.agent.replay_buffer import (
     ReplayBuffer,
     apply_d4_board,
@@ -11,8 +18,10 @@ from src.agent.replay_buffer import (
 
 __all__ = [
     "DDQNAgent",
+    "GNResidualBlock",
     "INVALID_ACTION_VALUE",
     "MinesweeperFCN",
+    "MinesweeperGNResNet",
     "MinesweeperResNetFCN",
     "ReplayBuffer",
     "ResidualBlock",
