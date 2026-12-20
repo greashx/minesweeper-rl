@@ -8,14 +8,22 @@ import numpy as np
 import pytest
 import torch
 
-from src.agent import DDQNAgent, MinesweeperGNResNet, MinesweeperLNResNet, build_network
+from src.agent import (
+    DDQNAgent,
+    MinesweeperGNResNet,
+    MinesweeperLNResNet,
+    build_network,
+    combine_safety_and_win_scores,
+)
 from src.env.minesweeper_env import MinesweeperEnv, encode_board
 from src.evaluate import evaluate_agent, load_checkpoint_policy, main as evaluate_main
 from src.train_v3 import (
+    apply_random_d4_boards_and_actions,
     encode_boards_torch,
     evaluate_model_batched,
     train_v3,
 )
+from src.web.game_session import load_checkpoint_evaluator
 
 
 def test_gn_resnet_arbitrary_board_sizes_and_batch_one() -> None:
@@ -250,4 +258,122 @@ def test_train_v3_1_ln_resnet_multi_random_buckets_and_custom_eval_cli(tmp_path:
     assert results[0]["rows"] == 12
     assert results[0]["cols"] == 20
     assert results[0]["num_mines"] == 42
+
+
+def test_combine_safety_and_win_scores_gating() -> None:
+    # Row 0 has a 99.9% safe cell (logit 7.0) -> must bypass win_head completely.
+    # Row 1 is a forced guess (two ~67% safe cells, logit 0.7) -> win_head must break tie.
+    safety = torch.tensor(
+        [
+            [7.0, 0.7, -5.0],
+            [0.7, 0.7, -5.0],
+        ],
+        dtype=torch.float32,
+    )
+    win = torch.tensor(
+        [
+            [-4.0, 4.0, 4.0],
+            [-2.0, 2.0, 4.0],
+        ],
+        dtype=torch.float32,
+    )
+    valid = torch.tensor([[True, True, True], [True, True, True]])
+
+    combined = combine_safety_and_win_scores(
+        safety, win, valid_mask=valid, safe_threshold=0.99, win_alpha=0.35
+    )
+    # Row 0 unchanged -> argmax stays 0 despite lower win_logit.
+    torch.testing.assert_close(combined[0], safety[0])
+    assert int(combined[0].argmax()) == 0
+    # Row 1 forced guess -> tie broken in favor of cell 1 (higher win_logit).
+    assert int(combined[1].argmax()) == 1
+
+
+def test_apply_random_d4_boards_and_actions_consistency() -> None:
+    import random
+
+    rng = random.Random(1234)
+    for rows, cols in [(6, 6), (8, 12)]:
+        boards = torch.arange(rows * cols, dtype=torch.int64).view(1, rows, cols).repeat(4, 1, 1)
+        actions = torch.tensor([0, cols - 1, rows * cols - 1, (rows // 2) * cols + (cols // 2)])
+        orig_vals = boards.view(4, -1).gather(1, actions.unsqueeze(1)).squeeze(1)
+        for _ in range(12):
+            tb, ta = apply_random_d4_boards_and_actions(boards.clone(), actions.clone(), rng)
+            new_vals = tb.view(4, -1).gather(1, ta.unsqueeze(1)).squeeze(1)
+            torch.testing.assert_close(new_vals, orig_vals)
+
+
+def test_v5_dual_head_smoke_warmstart_eval_and_debugger(tmp_path: Path) -> None:
+    # 1. Train a tiny single-head v3 checkpoint to test warm-starting into v5 dual_head.
+    v3_cfg = {
+        "model": {"arch": "gn_resnet", "in_channels": 12, "hidden_channels": 16, "num_layers": 2},
+        "training": {
+            "total_steps": 3,
+            "seed": 11,
+            "batch_size": 8,
+            "use_amp": False,
+            "envs_per_bucket": 2,
+            "warmup_rollout_steps": 4,
+            "random_resample_every": 0,
+        },
+        "evaluation": {"eval_every": 3, "eval_games": 2, "eval_seed": 42},
+        "checkpointing": {"dir": str(tmp_path / "ckpts"), "checkpoint_every": 0},
+        "logging": {"csv_dir": str(tmp_path / "logs")},
+    }
+    v3_summary = train_v3(v3_cfg, run_name="base_v3", device="cpu")
+    v3_ckpt = Path(v3_summary["best_checkpoint"])
+
+    # 2. Warm-start v5 dual_head from v3_ckpt with calibration-drift rollout_temp + win_head.
+    v5_cfg = {
+        "model": {
+            "arch": "gn_resnet",
+            "in_channels": 12,
+            "hidden_channels": 16,
+            "num_layers": 2,
+            "dual_head": True,
+            "safe_threshold": 0.99,
+            "win_alpha": 0.35,
+        },
+        "training": {
+            "total_steps": 6,
+            "seed": 22,
+            "batch_size": 8,
+            "use_amp": False,
+            "lr": 1e-3,
+            "lr_min": 1e-4,
+            "warmup_steps": 2,
+            "win_loss_weight": 0.25,
+            "eps_start": 0.08,
+            "eps_end": 0.05,
+            "rollout_temp": 0.35,
+            "envs_per_bucket": 4,
+            "rollout_steps_per_update": 2,
+            "warmup_rollout_steps": 8,
+            "num_random_buckets": 3,
+            "random_resample_every": 0,
+        },
+        "evaluation": {"eval_every": 6, "eval_games": 3, "eval_seed": 42},
+        "checkpointing": {"dir": str(tmp_path / "ckpts"), "checkpoint_every": 0},
+        "logging": {"csv_dir": str(tmp_path / "logs")},
+    }
+    v5_summary = train_v3(v5_cfg, run_name="smoke_v5", device="cpu", init_from=v3_ckpt)
+    v5_ckpt = Path(v5_summary["best_checkpoint"])
+    assert v5_ckpt.is_file()
+
+    # 3. Verify evaluate.py (Standard + TTA) and Web Debugger load v5 dual-head checkpoints cleanly.
+    policy_std, meta = load_checkpoint_policy(v5_ckpt, device="cpu", tta=False)
+    assert meta["objective"] == "dense_safety_bce+mc_win_head"
+    res = evaluate_agent(policy_std, 9, 9, 10, num_games=3, seed=42)
+    assert 0.0 <= res["win_rate"] <= 100.0
+
+    policy_tta, _ = load_checkpoint_policy(v5_ckpt, device="cpu", tta=True)
+    res_tta = evaluate_agent(policy_tta, 9, 9, 10, num_games=2, seed=42)
+    assert 0.0 <= res_tta["win_rate"] <= 100.0
+
+    evaluator = load_checkpoint_evaluator(v5_ckpt)
+    env = MinesweeperEnv(rows=9, cols=9, num_mines=10, include_mine_density=True)
+    _, info = env.reset(seed=7)
+    action = evaluator.select_action(env.board, info["action_mask"])
+    assert bool(info["action_mask"][action])
+
 

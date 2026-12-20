@@ -11,6 +11,7 @@ from src.agent.network import (
     MinesweeperResNetFCN,
     ResidualBlock,
     build_network,
+    combine_safety_and_win_scores,
 )
 from src.agent.replay_buffer import (
     ReplayBuffer,
@@ -33,6 +34,7 @@ __all__ = [
     "ResidualBlock",
     "apply_d4_board",
     "build_network",
+    "combine_safety_and_win_scores",
     "encode_boards_batch",
     "resolve_device",
     "transform_d4_action",

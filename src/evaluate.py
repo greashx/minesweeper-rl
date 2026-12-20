@@ -127,6 +127,9 @@ def load_checkpoint_policy(
         hidden_channels=int(model_cfg.get("hidden_channels", 128)),
         num_layers=int(model_cfg.get("num_layers", 5)),
         arch=str(model_cfg.get("arch", "fcn")),
+        dual_head=bool(model_cfg.get("dual_head", False)),
+        safe_threshold=float(model_cfg.get("safe_threshold", 0.99)),
+        win_alpha=float(model_cfg.get("win_alpha", 0.35)),
         device=device,
     )
     metadata = agent.load_checkpoint(ckpt_path, weights_only=True)

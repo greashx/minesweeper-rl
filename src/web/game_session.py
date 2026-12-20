@@ -189,11 +189,17 @@ def load_checkpoint_evaluator(
         hidden_channels = int(cfg.get("hidden_channels", 128))
         num_layers = int(cfg.get("num_layers", 5))
         arch = str(cfg.get("arch", "fcn"))
+        dual_head = bool(cfg.get("dual_head", False))
+        safe_threshold = float(cfg.get("safe_threshold", 0.99))
+        win_alpha = float(cfg.get("win_alpha", 0.35))
         model = build_network(
             in_channels=in_channels,
             hidden_channels=hidden_channels,
             num_layers=num_layers,
             arch=arch,
+            dual_head=dual_head,
+            safe_threshold=safe_threshold,
+            win_alpha=win_alpha,
         )
         model.load_state_dict(checkpoint["model_state_dict"])
     except Exception as exc:

@@ -4,6 +4,41 @@ from __future__ import annotations
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
+
+
+def combine_safety_and_win_scores(
+    safety_logits: torch.Tensor,
+    win_logits: torch.Tensor,
+    valid_mask: torch.Tensor | None = None,
+    *,
+    safe_threshold: float = 0.99,
+    win_alpha: float = 0.35,
+) -> torch.Tensor:
+    """Combine calibrated safety logits with a gated forced-guess win-probability tie-breaker.
+
+    When at least one valid cell has ``P(safe) >= safe_threshold``, returns ``safety_logits``
+    unchanged to preserve deterministic logical deduction. During forced guesses
+    (``max P(safe) < safe_threshold``), returns ``log P(safe) + win_alpha * log P(win)``,
+    favoring information-gaining guesses that lead to board clears.
+    """
+    if win_alpha <= 0.0:
+        return safety_logits
+
+    s = safety_logits.float()
+    w = win_logits.float()
+    p_safe = torch.sigmoid(s)
+
+    if valid_mask is not None:
+        valid = valid_mask.to(device=s.device, dtype=torch.bool)
+        max_p_safe = p_safe.masked_fill(~valid, -1.0).max(dim=1, keepdim=True).values
+    else:
+        max_p_safe = p_safe.max(dim=1, keepdim=True).values
+
+    is_forced_guess = max_p_safe < float(safe_threshold)
+    combined = F.logsigmoid(s) + float(win_alpha) * F.logsigmoid(w)
+    out = torch.where(is_forced_guess, combined, s)
+    return out.to(dtype=safety_logits.dtype)
 
 
 class MinesweeperFCN(nn.Module):
@@ -234,6 +269,10 @@ class MinesweeperGNResNet(nn.Module):
         in_channels: int = 12,
         hidden_channels: int = 128,
         num_blocks: int = 6,
+        *,
+        dual_head: bool = False,
+        safe_threshold: float = 0.99,
+        win_alpha: float = 0.35,
     ) -> None:
         super().__init__()
         if in_channels < 1:
@@ -246,6 +285,9 @@ class MinesweeperGNResNet(nn.Module):
         self.in_channels = int(in_channels)
         self.hidden_channels = int(hidden_channels)
         self.num_layers = int(num_blocks)
+        self.dual_head = bool(dual_head)
+        self.safe_threshold = float(safe_threshold)
+        self.win_alpha = float(win_alpha)
 
         groups = min(8, self.hidden_channels)
         while groups > 1 and self.hidden_channels % groups != 0:
@@ -272,6 +314,13 @@ class MinesweeperGNResNet(nn.Module):
             nn.SiLU(inplace=True),
             nn.Conv2d(head_hidden, 1, kernel_size=1),
         )
+        self.win_head: nn.Sequential | None = None
+        if self.dual_head:
+            self.win_head = nn.Sequential(
+                nn.Conv2d(self.hidden_channels, head_hidden, kernel_size=1),
+                nn.SiLU(inplace=True),
+                nn.Conv2d(head_hidden, 1, kernel_size=1),
+            )
         self._init_weights()
 
     def _init_weights(self) -> None:
@@ -288,19 +337,36 @@ class MinesweeperGNResNet(nn.Module):
             nn.init.kaiming_normal_(head_conv2.weight, mode="fan_in", nonlinearity="linear")
             if head_conv2.bias is not None:
                 nn.init.zeros_(head_conv2.bias)
+        if self.win_head is not None:
+            w_conv1 = self.win_head[0]
+            w_conv2 = self.win_head[2]
+            if isinstance(w_conv1, nn.Conv2d):
+                nn.init.kaiming_normal_(w_conv1.weight, mode="fan_in", nonlinearity="relu")
+                if w_conv1.bias is not None:
+                    nn.init.zeros_(w_conv1.bias)
+            if isinstance(w_conv2, nn.Conv2d):
+                # Zero-init output layer so win_head starts neutral (P(win) = 0.5) everywhere.
+                nn.init.zeros_(w_conv2.weight)
+                if w_conv2.bias is not None:
+                    nn.init.zeros_(w_conv2.bias)
 
     @property
-    def config(self) -> dict[str, int | str]:
+    def config(self) -> dict[str, int | float | bool | str]:
         """Return architecture hyperparameters for checkpoint serialization."""
-        return {
+        cfg: dict[str, int | float | bool | str] = {
             "arch": "gn_resnet",
             "in_channels": self.in_channels,
             "hidden_channels": self.hidden_channels,
             "num_layers": self.num_layers,
         }
+        if self.dual_head:
+            cfg["dual_head"] = True
+            cfg["safe_threshold"] = self.safe_threshold
+            cfg["win_alpha"] = self.win_alpha
+        return cfg
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Compute flattened per-cell safety logits of shape ``(B, H * W)``."""
+    def forward_heads(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """Return ``(safety_logits, win_logits)`` each of shape ``(B, H * W)``."""
         if x.ndim != 4:
             raise ValueError(f"Expected 4D tensor (B, C, H, W), got shape {tuple(x.shape)}")
         if x.shape[1] != self.in_channels:
@@ -308,8 +374,27 @@ class MinesweeperGNResNet(nn.Module):
                 f"Expected {self.in_channels} input channels, got {x.shape[1]}"
             )
         features = self.blocks(self.stem(x))
-        logits = self.head(features)
-        return logits.flatten(start_dim=1)
+        safety_logits = self.head(features).flatten(start_dim=1)
+        win_logits = (
+            self.win_head(features).flatten(start_dim=1)
+            if self.win_head is not None
+            else None
+        )
+        return safety_logits, win_logits
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Compute flattened per-cell scores of shape ``(B, H * W)``."""
+        safety_logits, win_logits = self.forward_heads(x)
+        if win_logits is None:
+            return safety_logits
+        valid_mask = (x[:, 0] > 0.5).flatten(start_dim=1)
+        return combine_safety_and_win_scores(
+            safety_logits,
+            win_logits,
+            valid_mask=valid_mask,
+            safe_threshold=self.safe_threshold,
+            win_alpha=self.win_alpha,
+        )
 
 
 class LayerNorm2d(nn.Module):
@@ -409,6 +494,10 @@ class MinesweeperLNResNet(nn.Module):
         in_channels: int = 12,
         hidden_channels: int = 128,
         num_blocks: int = 6,
+        *,
+        dual_head: bool = False,
+        safe_threshold: float = 0.99,
+        win_alpha: float = 0.35,
     ) -> None:
         super().__init__()
         if in_channels < 1:
@@ -421,6 +510,9 @@ class MinesweeperLNResNet(nn.Module):
         self.in_channels = int(in_channels)
         self.hidden_channels = int(hidden_channels)
         self.num_layers = int(num_blocks)
+        self.dual_head = bool(dual_head)
+        self.safe_threshold = float(safe_threshold)
+        self.win_alpha = float(win_alpha)
 
         self.stem = nn.Sequential(
             nn.Conv2d(self.in_channels, self.hidden_channels, kernel_size=3, padding=1, bias=False),
@@ -442,6 +534,13 @@ class MinesweeperLNResNet(nn.Module):
             nn.SiLU(inplace=True),
             nn.Conv2d(head_hidden, 1, kernel_size=1),
         )
+        self.win_head: nn.Sequential | None = None
+        if self.dual_head:
+            self.win_head = nn.Sequential(
+                nn.Conv2d(self.hidden_channels, head_hidden, kernel_size=1),
+                nn.SiLU(inplace=True),
+                nn.Conv2d(head_hidden, 1, kernel_size=1),
+            )
         self._init_weights()
 
     def _init_weights(self) -> None:
@@ -458,19 +557,35 @@ class MinesweeperLNResNet(nn.Module):
             nn.init.kaiming_normal_(head_conv2.weight, mode="fan_in", nonlinearity="linear")
             if head_conv2.bias is not None:
                 nn.init.zeros_(head_conv2.bias)
+        if self.win_head is not None:
+            w_conv1 = self.win_head[0]
+            w_conv2 = self.win_head[2]
+            if isinstance(w_conv1, nn.Conv2d):
+                nn.init.kaiming_normal_(w_conv1.weight, mode="fan_in", nonlinearity="relu")
+                if w_conv1.bias is not None:
+                    nn.init.zeros_(w_conv1.bias)
+            if isinstance(w_conv2, nn.Conv2d):
+                nn.init.zeros_(w_conv2.weight)
+                if w_conv2.bias is not None:
+                    nn.init.zeros_(w_conv2.bias)
 
     @property
-    def config(self) -> dict[str, int | str]:
+    def config(self) -> dict[str, int | float | bool | str]:
         """Return architecture hyperparameters for checkpoint serialization."""
-        return {
+        cfg: dict[str, int | float | bool | str] = {
             "arch": "ln_resnet",
             "in_channels": self.in_channels,
             "hidden_channels": self.hidden_channels,
             "num_layers": self.num_layers,
         }
+        if self.dual_head:
+            cfg["dual_head"] = True
+            cfg["safe_threshold"] = self.safe_threshold
+            cfg["win_alpha"] = self.win_alpha
+        return cfg
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Compute flattened per-cell safety logits of shape ``(B, H * W)``."""
+    def forward_heads(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """Return ``(safety_logits, win_logits)`` each of shape ``(B, H * W)``."""
         if x.ndim != 4:
             raise ValueError(f"Expected 4D tensor (B, C, H, W), got shape {tuple(x.shape)}")
         if x.shape[1] != self.in_channels:
@@ -482,8 +597,27 @@ class MinesweeperLNResNet(nn.Module):
         h = self.stem(x)
         for block in self.blocks:
             h = block(h, frontier_mask=frontier_mask)
-        logits = self.head(h)
-        return logits.flatten(start_dim=1)
+        safety_logits = self.head(h).flatten(start_dim=1)
+        win_logits = (
+            self.win_head(h).flatten(start_dim=1)
+            if self.win_head is not None
+            else None
+        )
+        return safety_logits, win_logits
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Compute flattened per-cell scores of shape ``(B, H * W)``."""
+        safety_logits, win_logits = self.forward_heads(x)
+        if win_logits is None:
+            return safety_logits
+        valid_mask = (x[:, 0] > 0.5).flatten(start_dim=1)
+        return combine_safety_and_win_scores(
+            safety_logits,
+            win_logits,
+            valid_mask=valid_mask,
+            safe_threshold=self.safe_threshold,
+            win_alpha=self.win_alpha,
+        )
 
 
 def build_network(
@@ -491,6 +625,10 @@ def build_network(
     hidden_channels: int = 128,
     num_layers: int = 5,
     arch: str = "fcn",
+    *,
+    dual_head: bool = False,
+    safe_threshold: float = 0.99,
+    win_alpha: float = 0.35,
 ) -> nn.Module:
     """Instantiate a board-size-invariant Minesweeper network by architecture name."""
     arch_norm = str(arch).lower()
@@ -511,12 +649,18 @@ def build_network(
             in_channels=in_channels,
             hidden_channels=hidden_channels,
             num_blocks=num_layers,
+            dual_head=dual_head,
+            safe_threshold=safe_threshold,
+            win_alpha=win_alpha,
         )
     if arch_norm == "ln_resnet":
         return MinesweeperLNResNet(
             in_channels=in_channels,
             hidden_channels=hidden_channels,
             num_blocks=num_layers,
+            dual_head=dual_head,
+            safe_threshold=safe_threshold,
+            win_alpha=win_alpha,
         )
     raise ValueError(
         f"Unsupported network arch {arch!r}; expected 'fcn', 'resnet', 'gn_resnet', or 'ln_resnet'"

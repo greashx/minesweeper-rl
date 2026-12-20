@@ -41,6 +41,9 @@ class DDQNAgent:
         ema_decay: float | None = None,
         use_amp: bool = False,
         arch: str = "fcn",
+        dual_head: bool = False,
+        safe_threshold: float = 0.99,
+        win_alpha: float = 0.35,
         device: str | torch.device = "auto",
     ) -> None:
         if lr <= 0.0:
@@ -81,12 +84,18 @@ class DDQNAgent:
             hidden_channels=hidden_channels,
             num_layers=num_layers,
             arch=self.arch,
+            dual_head=dual_head,
+            safe_threshold=safe_threshold,
+            win_alpha=win_alpha,
         ).to(self.device)
         self.target_net = build_network(
             in_channels=in_channels,
             hidden_channels=hidden_channels,
             num_layers=num_layers,
             arch=self.arch,
+            dual_head=dual_head,
+            safe_threshold=safe_threshold,
+            win_alpha=win_alpha,
         ).to(self.device)
         self.sync_target_hard()
         self.target_net.eval()
@@ -100,6 +109,9 @@ class DDQNAgent:
                 hidden_channels=hidden_channels,
                 num_layers=num_layers,
                 arch=self.arch,
+                dual_head=dual_head,
+                safe_threshold=safe_threshold,
+                win_alpha=win_alpha,
             ).to(self.device)
             self.sync_ema_hard()
 

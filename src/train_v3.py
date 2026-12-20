@@ -115,6 +115,36 @@ def apply_random_d4_batch(
     return boards.contiguous(), mines.contiguous()
 
 
+def apply_random_d4_boards_and_actions(
+    boards: torch.Tensor,
+    actions: torch.Tensor,
+    rng: random.Random,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Apply a random D4 dihedral symmetry jointly to ``(B, H, W)`` boards and flat action indices."""
+    rows, cols = int(boards.shape[-2]), int(boards.shape[-1])
+    k = rng.choice((0, 1, 2, 3) if rows == cols else (0, 2))
+    flip = rng.random() < 0.5
+
+    r = torch.div(actions, cols, rounding_mode="floor")
+    c = actions % cols
+    cur_h, cur_w = rows, cols
+
+    if k != 0:
+        boards = torch.rot90(boards, k=k, dims=(-2, -1))
+        for _ in range(k):
+            # Counter-clockwise 90-degree rotation matching torch.rot90(..., k=1, dims=(-2, -1)):
+            # (r, c) -> (cur_w - 1 - c, r), new dims = (cur_w, cur_h).
+            r, c = cur_w - 1 - c, r
+            cur_h, cur_w = cur_w, cur_h
+
+    if flip:
+        boards = torch.flip(boards, dims=(-1,))
+        c = cur_w - 1 - c
+
+    new_actions = r * cur_w + c
+    return boards.contiguous(), new_actions
+
+
 def compute_weighted_safety_loss(
     logits: torch.Tensor,
     boards: torch.Tensor,
@@ -177,6 +207,7 @@ class BoardBucket:
         max_cols: int = 30,
         min_density: float = 0.10,
         max_density: float = 0.22,
+        track_win_outcomes: bool = False,
     ) -> None:
         self.name = str(name)
         self.num_envs = int(num_envs)
@@ -188,6 +219,7 @@ class BoardBucket:
         self.max_cols = int(max_cols)
         self.min_density = float(min_density)
         self.max_density = float(max_density)
+        self.track_win_outcomes = bool(track_win_outcomes)
         self._rng = np.random.default_rng(seed)
         self._ep_seed_counter = int(seed * 1000)
 
@@ -200,6 +232,13 @@ class BoardBucket:
         self.num_mines_buf = np.empty((0,), dtype=np.int16)
         self.size = 0
         self.ptr = 0
+        self.win_boards_buf = np.empty((0, 0, 0), dtype=np.int8)
+        self.win_actions_buf = np.empty((0,), dtype=np.int32)
+        self.win_outcomes_buf = np.empty((0,), dtype=np.float32)
+        self.win_num_mines_buf = np.empty((0,), dtype=np.int16)
+        self.win_size = 0
+        self.win_ptr = 0
+        self._ep_trajectories: list[list[tuple[np.ndarray, int]]] = []
         self.total_env_steps = 0
 
         self._reset_geometry(self.rows, self.cols, self.num_mines)
@@ -228,6 +267,14 @@ class BoardBucket:
         self.num_mines_buf = np.empty((self.capacity,), dtype=np.int16)
         self.size = 0
         self.ptr = 0
+        self._ep_trajectories = [[] for _ in range(self.num_envs)]
+        if self.track_win_outcomes:
+            self.win_boards_buf = np.empty((self.capacity, self.rows, self.cols), dtype=np.int8)
+            self.win_actions_buf = np.empty((self.capacity,), dtype=np.int32)
+            self.win_outcomes_buf = np.empty((self.capacity,), dtype=np.float32)
+            self.win_num_mines_buf = np.empty((self.capacity,), dtype=np.int16)
+            self.win_size = 0
+            self.win_ptr = 0
 
     def resample_random_geometry(self) -> tuple[int, int, int]:
         """Re-sample a fresh arbitrary ``(H, W, num_mines)`` geometry for random buckets."""
@@ -247,6 +294,21 @@ class BoardBucket:
         if self.size < self.capacity:
             self.size += 1
 
+    def _push_win_outcome(
+        self,
+        board: np.ndarray,
+        action: int,
+        outcome: float,
+        num_mines: int,
+    ) -> None:
+        self.win_boards_buf[self.win_ptr] = board
+        self.win_actions_buf[self.win_ptr] = action
+        self.win_outcomes_buf[self.win_ptr] = outcome
+        self.win_num_mines_buf[self.win_ptr] = num_mines
+        self.win_ptr = (self.win_ptr + 1) % self.capacity
+        if self.win_size < self.capacity:
+            self.win_size += 1
+
     def collect_steps(
         self,
         model: nn.Module,
@@ -255,6 +317,7 @@ class BoardBucket:
         num_steps: int,
         epsilon: float,
         amp_dtype: torch.dtype | None,
+        rollout_temp: float = 0.0,
     ) -> int:
         """Advance all ``num_envs`` parallel games by ``num_steps`` and record states."""
         recorded = 0
@@ -267,8 +330,9 @@ class BoardBucket:
             with torch.inference_mode():
                 for _ in range(num_steps):
                     # First-click fresh environments immediately so mines are placed.
-                    for env in self.envs:
+                    for idx, env in enumerate(self.envs):
                         if not env.mines_placed:
+                            self._ep_trajectories[idx].clear()
                             first_action = int(self._rng.integers(0, num_cells))
                             _, _, term, trunc, _ = env.step(first_action)
                             self.total_env_steps += 1
@@ -306,23 +370,42 @@ class BoardBucket:
 
                     for idx, env in enumerate(self.envs):
                         if epsilon > 0.0 and float(self._rng.random()) < epsilon:
-                            # Pick randomly among valid top-k candidates (plausible alternatives).
-                            valid_top = [
-                                int(top_idx_np[idx, j])
+                            valid_pairs = [
+                                (int(top_idx_np[idx, j]), float(top_vals_np[idx, j]))
                                 for j in range(k_top)
                                 if top_vals_np[idx, j] > INVALID_ACTION_VALUE * 0.5
                             ]
-                            action = (
-                                int(valid_top[int(self._rng.integers(0, len(valid_top)))])
-                                if valid_top
-                                else int(top_idx_np[idx, 0])
-                            )
+                            if not valid_pairs:
+                                action = int(top_idx_np[idx, 0])
+                            elif rollout_temp > 0.0 and len(valid_pairs) > 1:
+                                vals = np.array([v for _, v in valid_pairs], dtype=np.float64)
+                                scaled = (vals - vals.max()) / max(float(rollout_temp), 1e-4)
+                                probs = np.exp(np.clip(scaled, -40.0, 0.0))
+                                probs = probs / probs.sum()
+                                pick = int(self._rng.choice(len(valid_pairs), p=probs))
+                                action = valid_pairs[pick][0]
+                            else:
+                                pick = int(self._rng.integers(0, len(valid_pairs)))
+                                action = valid_pairs[pick][0]
                         else:
                             action = int(top_idx_np[idx, 0])
+
+                        if self.track_win_outcomes and env.mines_placed and env.status == "playing":
+                            self._ep_trajectories[idx].append((env.board.copy(), action))
 
                         _, _, term, trunc, _ = env.step(action)
                         self.total_env_steps += 1
                         if term or trunc:
+                            if self.track_win_outcomes and self._ep_trajectories[idx]:
+                                outcome = 1.0 if env.status == "won" else 0.0
+                                for step_board, step_action in self._ep_trajectories[idx]:
+                                    self._push_win_outcome(
+                                        step_board,
+                                        step_action,
+                                        outcome,
+                                        env.num_mines,
+                                    )
+                                self._ep_trajectories[idx].clear()
                             env.reset(seed=self._next_seed())
         finally:
             if was_training:
@@ -343,6 +426,21 @@ class BoardBucket:
         mines = torch.from_numpy(self.mines_buf[indices]).to(device=device)
         num_mines = torch.from_numpy(self.num_mines_buf[indices]).to(device=device, dtype=torch.float32)
         return boards, mines, num_mines
+
+    def sample_win_batch(
+        self,
+        batch_size: int,
+        device: torch.device,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Sample a batch of ``(boards, actions, outcomes, num_mines)`` for v5 win-head training."""
+        if self.win_size < 1:
+            raise RuntimeError(f"Bucket {self.name!r} win-outcome buffer is empty")
+        indices = self._rng.integers(0, self.win_size, size=batch_size)
+        boards = torch.from_numpy(self.win_boards_buf[indices]).to(device=device)
+        actions = torch.from_numpy(self.win_actions_buf[indices]).to(device=device, dtype=torch.long)
+        outcomes = torch.from_numpy(self.win_outcomes_buf[indices]).to(device=device, dtype=torch.float32)
+        num_mines = torch.from_numpy(self.win_num_mines_buf[indices]).to(device=device, dtype=torch.float32)
+        return boards, actions, outcomes, num_mines
 
 
 @torch.no_grad()
@@ -505,12 +603,18 @@ def train_v3(
     in_channels = int(model_cfg.get("in_channels", 12))
     hidden_channels = int(model_cfg.get("hidden_channels", 128))
     num_layers = int(model_cfg.get("num_layers", 6))
+    dual_head = bool(model_cfg.get("dual_head", False))
+    safe_threshold = float(model_cfg.get("safe_threshold", 0.99))
+    win_alpha = float(model_cfg.get("win_alpha", 0.35))
 
     model = build_network(
         in_channels=in_channels,
         hidden_channels=hidden_channels,
         num_layers=num_layers,
         arch=arch,
+        dual_head=dual_head,
+        safe_threshold=safe_threshold,
+        win_alpha=win_alpha,
     ).to(dev)
     ema_model = copy.deepcopy(model).to(dev)
     ema_model.eval()
@@ -529,8 +633,10 @@ def train_v3(
     ema_decay = float(train_cfg.get("ema_decay", 0.999))
     frontier_weight = float(train_cfg.get("frontier_weight", 1.0))
     interior_weight = float(train_cfg.get("interior_weight", 0.15))
+    win_loss_weight = float(train_cfg.get("win_loss_weight", 0.25))
     eps_start = float(train_cfg.get("eps_start", 0.08))
-    eps_end = float(train_cfg.get("eps_end", 0.02))
+    eps_end = float(train_cfg.get("eps_end", 0.05))
+    rollout_temp = float(train_cfg.get("rollout_temp", 0.0))
     envs_per_bucket = int(train_cfg.get("envs_per_bucket", 16))
     rollout_steps_per_update = int(train_cfg.get("rollout_steps_per_update", 1))
     warmup_rollout_steps = int(train_cfg.get("warmup_rollout_steps", 32))
@@ -567,9 +673,30 @@ def train_v3(
     best_score = -1.0
     if init_from is not None:
         raw = torch.load(Path(init_from), map_location=dev, weights_only=False)
-        model.load_state_dict(raw["model_state_dict"])
-        ema_model.load_state_dict(raw.get("ema_state_dict", raw["model_state_dict"]))
-        print(f"[{run_name}] Warm-started weights from {init_from}", flush=True)
+        if dual_head:
+            missing, unexpected = model.load_state_dict(raw["model_state_dict"], strict=False)
+            non_win_missing = [k for k in missing if not k.startswith("win_head.")]
+            if non_win_missing or unexpected:
+                raise RuntimeError(
+                    f"Incompatible init_from checkpoint {init_from}: "
+                    f"missing={non_win_missing}, unexpected={unexpected}"
+                )
+            ema_model.load_state_dict(
+                raw.get("ema_state_dict", raw["model_state_dict"]),
+                strict=False,
+            )
+            if missing:
+                print(
+                    f"[{run_name}] Warm-started trunk + safety head from {init_from} "
+                    f"(fresh win_head initialized neutral)",
+                    flush=True,
+                )
+            else:
+                print(f"[{run_name}] Warm-started dual-head weights from {init_from}", flush=True)
+        else:
+            model.load_state_dict(raw["model_state_dict"])
+            ema_model.load_state_dict(raw.get("ema_state_dict", raw["model_state_dict"]))
+            print(f"[{run_name}] Warm-started weights from {init_from}", flush=True)
     elif resume is not None:
         raw = torch.load(Path(resume), map_location=dev, weights_only=False)
         model.load_state_dict(raw["model_state_dict"])
@@ -594,9 +721,21 @@ def train_v3(
     cap_rand = int(round(6000 * buf_scale))
 
     buckets: list[BoardBucket] = [
-        BoardBucket("9x9", 9, 9, 10, num_envs=envs_per_bucket, capacity=cap_9, seed=seed + 1),
-        BoardBucket("16x16", 16, 16, 40, num_envs=envs_per_bucket, capacity=cap_16, seed=seed + 2),
-        BoardBucket("16x30", 16, 30, 99, num_envs=envs_per_bucket, capacity=cap_30, seed=seed + 3),
+        BoardBucket(
+            "9x9", 9, 9, 10,
+            num_envs=envs_per_bucket, capacity=cap_9, seed=seed + 1,
+            track_win_outcomes=dual_head,
+        ),
+        BoardBucket(
+            "16x16", 16, 16, 40,
+            num_envs=envs_per_bucket, capacity=cap_16, seed=seed + 2,
+            track_win_outcomes=dual_head,
+        ),
+        BoardBucket(
+            "16x30", 16, 30, 99,
+            num_envs=envs_per_bucket, capacity=cap_30, seed=seed + 3,
+            track_win_outcomes=dual_head,
+        ),
     ]
     if num_random_buckets <= 1:
         buckets.append(
@@ -615,6 +754,7 @@ def train_v3(
                 max_cols=int(train_cfg.get("rand_max_cols", 30)),
                 min_density=float(train_cfg.get("rand_min_density", 0.10)),
                 max_density=float(train_cfg.get("rand_max_density", 0.22)),
+                track_win_outcomes=dual_head,
             )
         )
         default_weights = [0.15, 0.25, 0.35, 0.25]
@@ -643,6 +783,7 @@ def train_v3(
                     max_cols=c_hi,
                     min_density=d_lo,
                     max_density=d_hi,
+                    track_win_outcomes=dual_head,
                 )
             )
         default_weights = [0.10, 0.20, 0.25] + [0.45 / num_random_buckets] * num_random_buckets
@@ -667,6 +808,7 @@ def train_v3(
             num_steps=warmup_rollout_steps,
             epsilon=eps_start,
             amp_dtype=amp_dtype,
+            rollout_temp=rollout_temp,
         )
     print(
         f"[{run_name}] Initial multi-size buffers populated: "
@@ -709,9 +851,10 @@ def train_v3(
                             num_steps=max(8, warmup_rollout_steps // 2),
                             epsilon=eps,
                             amp_dtype=amp_dtype,
+                            rollout_temp=rollout_temp,
                         )
 
-            # Collect fresh on-policy states across all 4 buckets in parallel batches.
+            # Collect fresh on-policy states across all buckets in parallel batches.
             if rollout_steps_per_update > 0:
                 for b in buckets:
                     b.collect_steps(
@@ -720,6 +863,7 @@ def train_v3(
                         num_steps=rollout_steps_per_update,
                         epsilon=eps,
                         amp_dtype=amp_dtype,
+                        rollout_temp=rollout_temp,
                     )
 
             # Sample one bucket according to curriculum weights and apply random D4 symmetry.
@@ -737,15 +881,28 @@ def train_v3(
                 else nullcontext()
             )
             with ctx:
-                logits = model(obs_t)
+                if dual_head and hasattr(model, "forward_heads"):
+                    safety_logits, _ = model.forward_heads(obs_t)
+                else:
+                    safety_logits = model(obs_t)
             loss, frontier_bce, top1_safe = compute_weighted_safety_loss(
-                logits,
+                safety_logits,
                 boards_t,
                 mines_t,
                 obs_t[:, 10],
                 frontier_weight=frontier_weight,
                 interior_weight=interior_weight,
             )
+            if dual_head and win_loss_weight > 0.0 and bucket.win_size >= 1:
+                w_boards, w_actions, w_outcomes, w_mines = bucket.sample_win_batch(batch_size, dev)
+                w_boards, w_actions = apply_random_d4_boards_and_actions(w_boards, w_actions, py_rng)
+                w_obs = encode_boards_torch(w_boards, w_mines)
+                with ctx:
+                    _, pred_win_logits = model.forward_heads(w_obs)
+                if pred_win_logits is not None:
+                    taken_win_logits = pred_win_logits.float().gather(1, w_actions.unsqueeze(1)).squeeze(1)
+                    win_bce = F.binary_cross_entropy_with_logits(taken_win_logits, w_outcomes)
+                    loss = loss + float(win_loss_weight) * win_bce
 
             if scaler is not None:
                 scaler.scale(loss).backward()
@@ -838,7 +995,7 @@ def train_v3(
                     "step": step,
                     "total_env_steps": total_env_steps,
                     "eval_metrics": last_eval_metrics,
-                    "objective": "dense_safety_bce",
+                    "objective": "dense_safety_bce+mc_win_head" if dual_head else "dense_safety_bce",
                 }
 
                 marker = ""
