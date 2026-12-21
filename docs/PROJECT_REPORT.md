@@ -84,6 +84,8 @@ flowchart LR
 
 ### 4.1 Cross-Board Win Rate Summary
 
+![Cross-Board Win Rate Comparison](assets/model_comparison.svg)
+
 All numbers below are from fixed-seed (`seed=42`) greedy evaluations (`epsilon=0.0`; TTA rows explicitly marked `[TTA]`). Evaluation game counts (`N`) are noted so comparisons remain transparent. Note that `v3`'s logged composite (`72.28`) averaged 4 boards (`9×9`, `16×16`, `16×30`, `12×20`), whereas `v3.1`, `v4`, and `v5` report the harder 5-board composite including unseen `24×24` ($0.15 w_{9} + 0.25 w_{16} + 0.30 w_{30} + 0.15 w_{12} + 0.15 w_{24}$).
 
 | Model / Checkpoint | `6×6` (5m) | `9×9` (10m) | `16×16` (40m) | `16×30` (99m) | `12×20` (42m, unseen) | `24×24` (115m, unseen) | Eval Source |
@@ -170,7 +172,10 @@ Comparing `logs/v3_gn_resnet_universal.csv` and `logs/v4_gn_resnet_xl.csv` revea
    - As $\epsilon$ decays toward `0.02`, the self-play policy becomes highly deterministic and generates less diverse frontier configurations, causing the replay buffer to skew toward late-game/hard states and degrading probability calibration even while top-1 accuracy stays >99.7%.
 
 ### 5.6 Post-Report Colab Experiments: Batched $D_4$ TTA, v3.1 (`LNResNet`), and v5 (Dual-Head)
-Running [train_v5_colab.ipynb](file:///c:/Users/4mine/Documents/Projects/Minesweeper/notebooks/train_v5_colab.ipynb) on Colab GPU produced four decisive empirical takeaways:
+
+![Universal Self-Play Training Dynamics](assets/training_curves.svg)
+
+Running [train_v5_colab.ipynb](../notebooks/train_v5_colab.ipynb) on Colab GPU produced four decisive empirical takeaways:
 
 1. **Batched $D_4$ TTA is a Clear, Zero-Retraining Winner on Expert (`+3.20%` @ `N=500`):**
    - On `v3_gn_resnet_universal_best.pt` (`500` games/board), `--tta` boosted `16×30` win rate from **41.80% → 45.00%** (+16 extra wins out of 500) and raised mean safe tiles cleared from **87.27% → 90.60%** with only a ~10% throughput drop (`310 → 281 steps/s`). A similar **+2.20%** Expert gain (`40.40% → 42.60%`) appeared on `v5_dual_head_warmstart_best.pt`.

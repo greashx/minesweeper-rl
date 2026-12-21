@@ -124,6 +124,28 @@
 - **Rationale:** v1 `best_16x30.pt` reached `100%` (50/50) on `9×9`, `76%` on `16×16`, and `21%` peak on `16×30`, but its `11×11` receptive field and 11-channel input cannot propagate constraint chains >5 tiles or observe board-wide mine density. TTA yields an immediate zero-retraining stability boost on v1, while v2's `35×35` ResNet + 12th density channel + higher $\gamma$ targets Expert `16×30` ceilings without breaking any v1 checkpoints or tests.
 - **Alternatives Considered:** Adding BatchNorm to `ResidualBlock` (rejected: non-stationary batch stats destabilize bootstrapped Q-targets); overwriting v1 checkpoints in the same Drive directory (rejected: isolated `minesweeper_rl_v2` preserves all v1 artifacts).
 
+## ADR-016: v3 Multi-Size Dense Bayesian Safety Self-Play (`MinesweeperGNResNet`)
+- **Phase:** v3 Universal Neural Solver (`src/train_v3.py`)
+- **Decision:** Replace sparse single-tile DDQN TD-bootstrapping with dense per-cell weighted Binary Cross-Entropy (`frontier_weight=1.0`, `interior_weight=0.15`) predicting calibrated safety probabilities $\sigma(\text{logit}) = P(\text{safe} \mid \text{obs})$ simultaneously across canonical (`9×9`, `16×16`, `16×30`) and domain-randomized board buckets using `MinesweeperGNResNet` (`GroupNorm(8)` + `SiLU` + zero-init residual tail + KataGo-style spatial mean global context on odd blocks, `1.82M` params).
+- **Rationale:** Empirical `v2` logs proved that even a `35×35` RF 12-channel ResNet under DDQN suffered Q-overestimation on `9×9` (`mean_q: -0.27 → +0.21`) and stalled at `1–5%` on `16×30` due to sparse 1-tile credit assignment. Supervising all unrevealed cells simultaneously with strictly proper observation-dependent weights preserves exact Bayesian calibration with zero inference leakage, doubling Expert `16×30` win rate (`21% → 45.0%` with TTA, `90.6%` safe cleared) in 34 minutes.
+- **Alternatives Considered:** Continuing to tune DDQN reward shaping and $\gamma$ on `16×30` (rejected: fundamentally limited to 1 TD target per ~470 unrevealed tiles).
+
+## ADR-017: v3.1 True Scale-Invariant `MinesweeperLNResNet` & v4 `GNResNet-XL` Scaling Study
+- **Phase:** v3.1 & v4 Generalization and Scaling Experiments
+- **Decision:**
+  1. Add `MinesweeperLNResNet` (`arch="ln_resnet"`) replacing `GroupNorm` with per-pixel `LayerNorm2d` (zero `(H, W)` spatial coupling) and restricting global context pooling to the visible frontier mask (`ch 10`), paired with 6-bucket multi-random training and unseen `24×24` (`115` mines) evaluation.
+  2. Test a 3× parameter scale-up (`v4_gn_resnet_xl.yaml`: `C=192`, `L=8`, `35×35` RF, `5.43M` params, `2×` buffer, batch `96`, 80k steps).
+- **Rationale:** `LNResNet` proved tightly reproducible across two independent 60k runs (`68.05` and `68.38` 5-board composite; project-high **46.5%** Expert peak) while remaining mathematically invariant to blank board area. Meanwhile, `v4-XL` achieved the top 5-board composite (`69.57`) and strong `24×24` transfer (`53.3%`, peak `56.0%`), but plateaued at `45.3%` on `16×30` — establishing that network capacity is no longer the Expert bottleneck.
+- **Alternatives Considered:** Scaling further to >15M parameters (rejected: diminishing returns on Expert `16×30` relative to inference cost).
+
+## ADR-018: v5 Dual-Head Gated Win-Probability Tie-Breaker & Calibration-Drift Fix
+- **Phase:** v5 Forced-Guess Optimization & Calibration Stabilization
+- **Decision:**
+  1. Add optional `dual_head=True` to `MinesweeperGNResNet`/`MinesweeperLNResNet` with a zero-initialized Monte Carlo `win_head` trained on completed episode outcomes (`win_loss_weight=0.25`) with joint $D_4$ board+action augmentation, plus gated inference (`combine_safety_and_win_scores`: bypasses `win_head` whenever $\max P(\text{safe}) \ge 0.99$, activates $\log P(\text{safe}) + \alpha \log P(\text{win})$ only during forced guesses).
+  2. Raise `eps_end` from `0.02 → 0.05` and add temperature-scaled softmax rollout sampling (`rollout_temp=0.35`) to prevent late-stage `frontier_bce` drift.
+- **Rationale:** Training `v5` from scratch (`v5_dual_head_universal.yaml`) matched 5.43M-param `v4` on the 5-board composite (`69.25` vs `69.57`) at 3× smaller size (`1.83M`), hit `90.3%` safe cleared on `16×30` without TTA and `84.5%` on unseen `12×20`, and stabilized late-stage `FBCE` (`0.1116` at step 60k). Remaining losses on `16×30` confirm that breaking past ~46% requires hybridizing with an exact coupled-subset CSP solver rather than pure neural forward passes.
+- **Alternatives Considered:** Always blending `win_head` into every move (rejected: risks overriding 99.9% logical deductions on deterministic cells).
+
 ---
 
 ## Template for New Decisions

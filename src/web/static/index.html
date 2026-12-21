@@ -9,13 +9,31 @@
 <body>
   <div class="desktop">
     <main class="win95-window" role="application" aria-label="Minesweeper RL Debugger">
-      <!-- Title Bar -->
+      <!-- Authentic Win95 Title Bar -->
       <header class="title-bar">
         <div class="title-bar-left">
-          <span class="title-icon" aria-hidden="true">💣</span>
+          <svg class="title-icon-svg" viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges">
+            <rect x="7" y="1" width="2" height="14" fill="#000"/>
+            <rect x="1" y="7" width="14" height="2" fill="#000"/>
+            <rect x="3" y="3" width="2" height="2" fill="#000"/>
+            <rect x="11" y="3" width="2" height="2" fill="#000"/>
+            <rect x="3" y="11" width="2" height="2" fill="#000"/>
+            <rect x="11" y="11" width="2" height="2" fill="#000"/>
+            <rect x="4" y="4" width="8" height="8" fill="#000"/>
+            <rect x="5" y="3" width="6" height="10" fill="#000"/>
+            <rect x="3" y="5" width="10" height="6" fill="#000"/>
+            <rect x="5" y="5" width="2" height="2" fill="#fff"/>
+          </svg>
           <span class="title-text">Minesweeper RL — Live Web Debugger</span>
         </div>
-        <div class="title-bar-meta" id="title-model-badge">heuristic</div>
+        <div class="title-bar-right">
+          <div class="title-bar-meta" id="title-model-badge">heuristic</div>
+          <div class="title-caption-btns" aria-hidden="true">
+            <span class="caption-btn">_</span>
+            <span class="caption-btn">□</span>
+            <span class="caption-btn">×</span>
+          </div>
+        </div>
       </header>
 
       <!-- Top Control Toolbar -->
@@ -91,33 +109,25 @@
       <!-- Error / Notice Banner -->
       <div id="status-banner" class="status-banner hidden" role="status" aria-live="polite"></div>
 
-      <!-- Main Content Split: Win95 Board + Diagnostic HUD -->
+      <!-- Main Content Split: Classic winmine.exe Playfield + Diagnostic HUD -->
       <div class="workspace">
-        <!-- Left: Classic Win95 Minesweeper Panel -->
-        <section class="board-shell bevel-raised" aria-label="Minesweeper Board">
-          <div class="led-header bevel-sunken">
+        <!-- Left: Classic Win95 Minesweeper Playfield -->
+        <section class="board-shell winmine-frame" aria-label="Minesweeper Board">
+          <div class="led-header winmine-sunken">
             <div id="led-mines" class="led-counter" title="Remaining mines minus visual flags">010</div>
-            <button id="smiley-btn" class="smiley-btn win95-btn" type="button" title="Reset Game (N)" aria-label="Reset Game">
-              🙂
-            </button>
+            <button id="smiley-btn" class="smiley-btn win95-btn" type="button" title="Reset Game (N)" aria-label="Reset Game"></button>
             <div id="led-steps" class="led-counter" title="Current step count">000</div>
           </div>
 
-          <div id="board-viewport" class="board-viewport bevel-sunken">
+          <div id="board-viewport" class="board-viewport winmine-sunken-deep">
             <div id="board-grid" class="board-grid" role="grid" aria-label="Minesweeper Grid"></div>
-          </div>
-
-          <div class="board-legend">
-            <span>Left-click: Reveal</span>
-            <span>Right-click: Visual Flag 🚩</span>
-            <span id="flag-count-label">Flags: 0</span>
           </div>
         </section>
 
-        <!-- Right: Diagnostic HUD Panel -->
+        <!-- Right: Classic Win95 Etched GroupBox Diagnostic HUD -->
         <aside class="hud-panel bevel-raised" aria-label="Diagnostic HUD">
-          <div class="hud-section">
-            <div class="hud-title">Session Diagnostics</div>
+          <fieldset class="win95-groupbox">
+            <legend class="hud-title">Session Diagnostics</legend>
             <div class="hud-grid bevel-sunken">
               <div class="hud-row">
                 <span class="hud-key">Status</span>
@@ -151,7 +161,7 @@
                 <div id="hud-progress-bar" class="progress-fill" style="width: 0%;"></div>
               </div>
             </div>
-          </div>
+          </fieldset>
 
           <!-- Fatal Click Callout -->
           <div id="fatal-callout" class="fatal-callout bevel-sunken hidden" role="alert">
@@ -160,8 +170,8 @@
           </div>
 
           <!-- Top-3 Candidates Table -->
-          <div class="hud-section">
-            <div class="hud-title">Top-3 Candidate Moves</div>
+          <fieldset class="win95-groupbox">
+            <legend class="hud-title">Top-3 Candidate Moves</legend>
             <div class="bevel-sunken table-wrap">
               <table class="top-k-table">
                 <thead>
@@ -178,11 +188,11 @@
                 </tbody>
               </table>
             </div>
-          </div>
+          </fieldset>
 
           <!-- Keyboard Shortcuts -->
-          <div class="hud-section">
-            <div class="hud-title">Keyboard Shortcuts</div>
+          <fieldset class="win95-groupbox">
+            <legend class="hud-title">Keyboard Shortcuts</legend>
             <div class="shortcuts-box bevel-sunken">
               <div><kbd>Space</kbd> Play / Pause</div>
               <div><kbd>→</kbd> Step AI</div>
@@ -192,9 +202,15 @@
               <div><kbd>L</kbd> Find Loss</div>
               <div><kbd>N</kbd> New Game</div>
             </div>
-          </div>
+          </fieldset>
         </aside>
       </div>
+
+      <!-- Authentic Win95 Bottom Status Bar -->
+      <footer class="win95-statusbar" aria-label="Controls Legend">
+        <div class="statusbar-pane">Left-click: Reveal &nbsp;|&nbsp; Right-click: Visual Flag</div>
+        <div class="statusbar-pane statusbar-flags" id="flag-count-label">Flags: 0</div>
+      </footer>
     </main>
   </div>
 

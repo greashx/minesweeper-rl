@@ -16,11 +16,11 @@ flowchart LR
         SOLV --> EVAL
     end
 
-    subgraph TrainingProcess["Headless Training (Phase 2 & 3 — Complete)"]
-        NET["src/agent/network.py\nMinesweeperFCN"]
+    subgraph TrainingProcess["Headless Training (v1–v5 — Complete)"]
+        NET["src/agent/network.py\nFCN / ResNet / GNResNet / LNResNet / Dual-Head"]
         BUF["src/agent/replay_buffer.py\nint8 Ring Buffer + D4"]
-        AGT["src/agent/ddqn_agent.py\nDDQNAgent"]
-        TRN["src/train.py\nHeadless Loop + CSV/TB"]
+        AGT["src/agent/ddqn_agent.py\nDDQNAgent + Batched D4 TTA"]
+        TRN["src/train.py (DDQN)\nsrc/train_v3.py (Dense Self-Play)"]
         ENV --> TRN
         NET --> AGT
         BUF --> AGT
@@ -72,7 +72,8 @@ flowchart LR
 - `configs/finetune_9x9.yaml`: Fine-tuning schedule from a converged `9×9` checkpoint (`finetune=true`, `episodes=120_000`, `min_buffer_size=15_000` warm-up, `lr=1e-4 -> 3e-5` via monotonic `cosine`, `eps=0.015 -> 0.01`, `eval_games=500`).
 - `configs/polish_9x9.yaml`: Stage 4 stabilization & polishing config (`finetune=true`, `episodes=100_000`, `buffer_size=500_000`, `min_buffer_size=20_000`, `lr=3e-5 -> 5e-6` cosine, `ema_decay=0.999`, `mine_sample_ratio=0.15`, `eps=0.04 -> 0.03`, `eval_games=500`).
 - `configs/board_16x16.yaml` & `configs/board_16x30.yaml`: Stage 5 curriculum configs (`16×16` 40 mines, `30_000` eps, `lr: 1e-4 -> 1e-5`; `16×30` 99 mines, `50_000` eps, `lr: 5e-5 -> 5e-6`) with `buffer_size=500_000`, `train_every=4`, `use_amp=true`, `ema_decay=0.999`, `mine_sample_ratio=0.15`, and `eval_games=200`.
-- `configs/v2_resnet_9x9.yaml`, `configs/v2_resnet_16x16.yaml`, & `configs/v2_resnet_16x30.yaml`: v2 Deep Residual FCN (`arch: resnet`, `in_channels: 12` with global mine-density channel, `num_layers: 8` residual blocks = `35×35` RF, `gamma: 0.30–0.35`, `buffer_size=500_000`, `use_amp=true`, `ema_decay=0.999`, `mine_sample_ratio=0.15`).
+- `configs/v2_resnet_9x9.yaml`, `configs/v2_resnet_16x16.yaml`, & `configs/v2_resnet_16x30.yaml`: v2 Deep Residual FCN (`arch: resnet`, `in_channels: 12` with global mine-density channel, `num_layers: 8` residual blocks = `35×35` RF, `gamma: 0.30`, `buffer_size=500_000`, `use_amp=true`, `ema_decay=0.999`, `mine_sample_ratio=0.15`).
+- `configs/v3_gn_resnet_universal.yaml`, `configs/v3_1_ln_resnet_universal.yaml`, `configs/v4_gn_resnet_xl.yaml`, & `configs/v5_dual_head_universal.yaml`: Universal multi-size dense self-play configs (`12`-ch, `GroupNorm`/`LayerNorm2d` residual FCNs with global/frontier-masked context, 4–6 parallel buckets, cosine LR + warmup, EMA `0.999–0.9995`, optional `rollout_temp=0.35`, and v5 `dual_head: true` gated Monte Carlo `win_head`).
 
 ### `src/web/game_session.py` *(Phase 1.5 & 4 — Complete)*
 - **`ModelEvaluator(Protocol)`, `SolverEvaluator` & `CheckpointEvaluator`**: Pluggable scoring/action-selection interface wrapping `SinglePointSolver` (`"heuristic"`), `RandomValidSolver` (`"random"`), and `CheckpointEvaluator` for `.pt` checkpoints.
@@ -96,9 +97,12 @@ flowchart LR
 - Interactive controls: Play/Pause + Speed slider (`1–20` moves/sec), Step Forward (`→`), Undo (`←`), New Game (`N`), Find Next Loss (`L`), Refresh Checkpoints (`↻`), Q-Value Heatmap (`H` with `span > 1e-6` flat-board guard), X-Ray Mines (`X`), Top-3 badges, client-side right-click visual flags (`🚩`), viewport-clamped hover Q-value tooltips (3 decimal places + Top-3 rank), fatal click callout, and keyboard shortcuts (`Space`, `ArrowRight`, `ArrowLeft`, `X`, `H`, `L`, `N`, ignored when focus is in `<input>`/`<select>`).
 
 ### `src/agent/` *(Phase 2 — Complete)*
-- **`src/agent/network.py` (`MinesweeperFCN`, `MinesweeperResNetFCN`, `build_network`)**:
-  - **v1 (`arch="fcn"`):** `MinesweeperFCN` (`in_channels=11`, `hidden_channels=128`, `num_layers=5`) — 5× `Conv2d(3×3, padding=1)` + `ReLU` + `1×1` head (`11×11` RF).
-  - **v2 (`arch="resnet"`):** `MinesweeperResNetFCN` (`in_channels=12`, `hidden_channels=128`, `num_blocks=8`) — `3×3` stem + `8` `ResidualBlock`s (17 convs, `35×35` RF, no pooling, no BatchNorm) + `1×1` head, selected via `build_network(...)`.
+- **`src/agent/network.py` (`MinesweeperFCN`, `MinesweeperResNetFCN`, `MinesweeperGNResNet`, `MinesweeperLNResNet`, `combine_safety_and_win_scores`, `build_network`)**:
+  - **v1 (`arch="fcn"`):** `MinesweeperFCN` (`in_channels=11`, `hidden_channels=128`, `num_layers=5`) — 5× `Conv2d(3×3, padding=1)` + `ReLU` + `1×1` head (`11×11` RF, 603K params).
+  - **v2 (`arch="resnet"`):** `MinesweeperResNetFCN` (`in_channels=12`, `hidden_channels=128`, `num_blocks=8`) — `3×3` stem + `8` `ResidualBlock`s (17 convs, `35×35` RF, 2.38M params) + `1×1` head.
+  - **v3 / v4 (`arch="gn_resnet"`):** `MinesweeperGNResNet` (`GroupNorm(8)` + `SiLU` + zero-init residual tail + spatial mean global context on odd blocks; `1.82M` for `C=128, L=6` and `5.43M` for `v4-XL C=192, L=8`).
+  - **v3.1 (`arch="ln_resnet"`):** `MinesweeperLNResNet` (`LayerNorm2d` per-pixel normalization + frontier-masked context pooling, `1.82M` params, mathematically invariant to blank board area).
+  - **v5 (`dual_head=True`):** Adds zero-initialized Monte Carlo `win_head` + gated tie-breaker `combine_safety_and_win_scores` (bypasses `win_head` whenever $\max P(\text{safe}) \ge 0.99$; activates $\log P(\text{safe}) + \alpha \log P(\text{win})$ only on forced guesses).
 - **`src/agent/replay_buffer.py` (`ReplayBuffer` & $D_4$ utilities)**:
   - Preallocated `int8` ring buffer (`capacity=100_000` default, expandable to `500_000`) storing `states`, `next_states`, `actions`, `rewards`, and `dones`, with optional on-the-fly 12th global mine-density channel (`include_mine_density=True`, zero extra RAM).
   - Maintains O(1) swap-remove slot tracking (`_mine_slots`, `_slot_to_mine_pos`, `mine_count`) for terminal mine-hit transitions (`done and reward <= -0.5`) so `sample(..., mine_sample_ratio=0.15)` can oversample lethal patterns without linear scans.
@@ -122,9 +126,13 @@ flowchart LR
   - **CSV (`logs/<run_name>.csv`, always enabled):** Header `episode, total_steps, epsilon, lr, train_loss, mean_q, eval_win_rate, eval_safe_cleared_pct, eval_frontier_ratio, elapsed_sec`; appends without rewriting header on `--resume`.
   - **TensorBoard (`runs/<run_name>/`, controlled by `logging.tensorboard`):** Logs `train/*` (`epsilon`, `lr`, `episode_reward`, `episode_steps`, `buffer_size`, `mine_buffer_count`, `loss`, `mean_q`) and `eval/*` (`win_rate`, `safe_cleared_pct`, `frontier_ratio`, `steps_per_sec`); gracefully emits a `RuntimeWarning` and continues with CSV-only logging if TensorBoard is unavailable.
 
-### `notebooks/train_colab.ipynb` & `notebooks/train_v2_colab.ipynb` *(Complete)*
-- `notebooks/train_colab.ipynb`: Ready-to-run v1 Colab GPU (`T4` / `L4` / `A100`) notebook covering Stages 1–5 (`6×6`, `9×9`, fine-tune, polish, `16×16` → `16×30` curriculum).
-- `notebooks/train_v2_colab.ipynb`: Dedicated v2 Colab notebook (`12` cells, isolated `/content/drive/MyDrive/minesweeper_rl_v2` storage) with Option 1 $D_4$ TTA A/B benchmark on v1 `best_16x30.pt` plus full 3-stage v2 Residual FCN (`12`-ch) curriculum (`9×9` → `16×16` → `16×30`).
+### `src/train_v3.py` *(v3 / v3.1 / v4 / v5 Universal Dense Self-Play — Complete)*
+- Vectorized multi-size trainer supervising every unrevealed cell via strictly proper weighted BCE (`frontier_weight=1.0`, `interior_weight=0.15`), optional v5 Monte Carlo episode-outcome `win_head` loss (`win_loss_weight=0.25`) with joint $D_4$ board+action augmentation, temperature-scaled softmax exploration (`rollout_temp`), staggered domain-randomized buckets, EMA evaluation across 5 fixed-seed boards (`9×9`, `16×16`, `16×30`, unseen `12×20`, unseen `24×24`), and single-head → dual-head `--init-from` warm-starting.
+
+### `notebooks/` *(Complete)*
+- `notebooks/train_colab.ipynb`: v1 Colab GPU (`T4` / `L4` / `A100`) notebook covering Stages 1–5 (`6×6`, `9×9`, fine-tune, polish, `16×16` → `16×30` curriculum).
+- `notebooks/train_v2_colab.ipynb`: v2 Residual FCN (`12`-ch) curriculum + Option 1 $D_4$ TTA benchmark.
+- `notebooks/train_v5_colab.ipynb`: `v3`/`v4` 500-game Standard vs. TTA benchmark, `v3.1` (`ln_resnet`) training, and `v5` Dual-Head training (warm-start & from-scratch) + 5-board evaluation.
 
 ---
 

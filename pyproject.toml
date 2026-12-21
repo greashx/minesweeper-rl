@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "minesweeper-rl"
-version = "0.1.0"
-description = "Fully Convolutional Double DQN Minesweeper RL Agent & Win95 Live Web Debugger"
+version = "1.0.0"
+description = "Board-Size-Invariant Neural Minesweeper Solver (DDQN & Multi-Size Dense Self-Play) + Retro Win95 FastAPI Live Web Debugger"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

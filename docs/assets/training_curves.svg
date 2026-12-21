@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 410" width="980" height="410" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+<rect width="980" height="410" rx="12" fill="#0f172a"/>
+<text x="32" y="34" fill="#f8fafc" font-size="18.5" font-weight="700">Universal Self-Play Training Dynamics (v3 vs. v3.1 vs. v4-XL vs. v5 Dual-Head)</text>
+<text x="32" y="54" fill="#94a3b8" font-size="12">Left: Expert 16x30 win rate converges tightly to ~45% across 1.8M–5.4M params. Right: Frontier BCE calibration curves.</text>
+<line x1="32" y1="71" x2="50" y2="71" stroke="#3b82f6" stroke-width="3" stroke-linecap="round"/>
+<text x="57" y="75" fill="#e2e8f0" font-size="11.5" font-weight="500">v3 GN-ResNet (1.82M, eps->0.02)</text>
+<line x1="352" y1="71" x2="370" y2="71" stroke="#06b6d4" stroke-width="3" stroke-linecap="round"/>
+<text x="377" y="75" fill="#e2e8f0" font-size="11.5" font-weight="500">v3.1 LN-ResNet (1.82M, eps->0.02)</text>
+<line x1="32" y1="89" x2="50" y2="89" stroke="#8b5cf6" stroke-width="3" stroke-linecap="round"/>
+<text x="57" y="93" fill="#e2e8f0" font-size="11.5" font-weight="500">v4 GN-ResNet-XL (5.43M, eps->0.02)</text>
+<line x1="352" y1="89" x2="370" y2="89" stroke="#10b981" stroke-width="3" stroke-linecap="round"/>
+<text x="377" y="93" fill="#e2e8f0" font-size="11.5" font-weight="500">v5 Dual-Head (1.83M, eps->0.05)</text>
+<rect x="62" y="128" width="400" height="232" rx="8" fill="#111c33" stroke="#1e293b"/>
+<text x="262.0" y="118" fill="#f1f5f9" font-size="13" font-weight="600" text-anchor="middle">Expert 16x30 Win Rate (%)</text>
+<line x1="62" y1="360.0" x2="462" y2="360.0" stroke="#1e293b" stroke-width="1"/>
+<text x="54" y="364.0" fill="#94a3b8" font-size="10.5" text-anchor="end">20%</text>
+<line x1="62" y1="321.3" x2="462" y2="321.3" stroke="#1e293b" stroke-width="1"/>
+<text x="54" y="325.3" fill="#94a3b8" font-size="10.5" text-anchor="end">25%</text>
+<line x1="62" y1="282.7" x2="462" y2="282.7" stroke="#1e293b" stroke-width="1"/>
+<text x="54" y="286.7" fill="#94a3b8" font-size="10.5" text-anchor="end">30%</text>
+<line x1="62" y1="244.0" x2="462" y2="244.0" stroke="#1e293b" stroke-width="1"/>
+<text x="54" y="248.0" fill="#94a3b8" font-size="10.5" text-anchor="end">35%</text>
+<line x1="62" y1="205.3" x2="462" y2="205.3" stroke="#1e293b" stroke-width="1"/>
+<text x="54" y="209.3" fill="#94a3b8" font-size="10.5" text-anchor="end">40%</text>
+<line x1="62" y1="166.7" x2="462" y2="166.7" stroke="#1e293b" stroke-width="1"/>
+<text x="54" y="170.7" fill="#94a3b8" font-size="10.5" text-anchor="end">45%</text>
+<line x1="62" y1="128.0" x2="462" y2="128.0" stroke="#1e293b" stroke-width="1"/>
+<text x="54" y="132.0" fill="#94a3b8" font-size="10.5" text-anchor="end">50%</text>
+<line x1="62.0" y1="128" x2="62.0" y2="360" stroke="#1e293b" stroke-width="1"/>
+<text x="62.0" y="376" fill="#94a3b8" font-size="10.5" text-anchor="middle">0k</text>
+<line x1="162.0" y1="128" x2="162.0" y2="360" stroke="#1e293b" stroke-width="1"/>
+<text x="162.0" y="376" fill="#94a3b8" font-size="10.5" text-anchor="middle">20k</text>
+<line x1="262.0" y1="128" x2="262.0" y2="360" stroke="#1e293b" stroke-width="1"/>
+<text x="262.0" y="376" fill="#94a3b8" font-size="10.5" text-anchor="middle">40k</text>
+<line x1="362.0" y1="128" x2="362.0" y2="360" stroke="#1e293b" stroke-width="1"/>
+<text x="362.0" y="376" fill="#94a3b8" font-size="10.5" text-anchor="middle">60k</text>
+<line x1="462.0" y1="128" x2="462.0" y2="360" stroke="#1e293b" stroke-width="1"/>
+<text x="462.0" y="376" fill="#94a3b8" font-size="10.5" text-anchor="middle">80k</text>
+<text x="262.0" y="394" fill="#94a3b8" font-size="11" text-anchor="middle">Gradient Update Steps</text>
+<polyline fill="none" stroke="#3b82f6" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="72.0,290.4 82.0,259.5 92.0,224.7 102.0,197.6 112.0,232.4 122.0,220.8 132.0,220.8 142.0,224.7 152.0,240.1 162.0,255.6 172.0,201.5 182.0,189.9 192.0,224.7 202.0,201.5 212.0,228.5 222.0,244.0 232.0,216.9 242.0,166.7 252.0,182.1 262.0,216.9 272.0,213.1 282.0,228.5 292.0,174.4 302.0,170.5 312.0,174.4 322.0,186.0 332.0,170.5 342.0,170.5 352.0,162.8 362.0,197.6"/>
+<polyline fill="none" stroke="#06b6d4" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="72.0,263.3 82.0,209.2 92.0,216.9 102.0,197.6 112.0,209.2 122.0,186.0 132.0,201.5 142.0,178.3 152.0,189.9 162.0,220.8 172.0,193.7 182.0,162.8 192.0,205.3 202.0,182.1 212.0,213.1 222.0,224.7 232.0,209.2 242.0,197.6 252.0,213.1 262.0,189.9 272.0,186.0 282.0,166.7 292.0,158.9 302.0,201.5 312.0,182.1 322.0,189.9 332.0,155.1 342.0,182.1 352.0,174.4 362.0,193.7"/>
+<polyline fill="none" stroke="#8b5cf6" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="74.5,202.8 87.0,218.2 99.5,228.5 112.0,213.1 124.5,200.2 137.0,171.8 149.5,254.3 162.0,249.2 174.5,249.2 187.0,259.5 199.5,280.1 212.0,293.0 224.5,226.0 237.0,205.3 249.5,200.2 262.0,174.4 274.5,233.7 287.0,249.2 299.5,241.4 312.0,244.0 324.5,210.5 337.0,197.6 349.5,164.1 362.0,197.6 374.5,197.6 387.0,166.7 399.5,166.7 412.0,164.1 424.5,179.6 437.0,169.2 449.5,182.1 462.0,184.7"/>
+<polyline fill="none" stroke="#10b981" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="72.0,259.5 82.0,178.3 92.0,236.3 102.0,209.2 112.0,251.7 122.0,228.5 132.0,186.0 142.0,247.9 152.0,213.1 162.0,263.3 172.0,282.7 182.0,232.4 192.0,201.5 202.0,182.1 212.0,197.6 222.0,162.8 232.0,216.9 242.0,189.9 252.0,213.1 262.0,186.0 272.0,220.8 282.0,236.3 292.0,213.1 302.0,182.1 312.0,182.1 322.0,182.1 332.0,174.4 342.0,186.0 352.0,189.9 362.0,193.7"/>
+<rect x="548" y="128" width="400" height="232" rx="8" fill="#111c33" stroke="#1e293b"/>
+<text x="748.0" y="118" fill="#f1f5f9" font-size="13" font-weight="600" text-anchor="middle">Frontier BCE Loss (Lower = Better Calibrated)</text>
+<line x1="548" y1="360.0" x2="948" y2="360.0" stroke="#1e293b" stroke-width="1"/>
+<text x="540" y="364.0" fill="#94a3b8" font-size="10.5" text-anchor="end">0.06</text>
+<line x1="548" y1="326.9" x2="948" y2="326.9" stroke="#1e293b" stroke-width="1"/>
+<text x="540" y="330.9" fill="#94a3b8" font-size="10.5" text-anchor="end">0.08</text>
+<line x1="548" y1="293.7" x2="948" y2="293.7" stroke="#1e293b" stroke-width="1"/>
+<text x="540" y="297.7" fill="#94a3b8" font-size="10.5" text-anchor="end">0.10</text>
+<line x1="548" y1="260.6" x2="948" y2="260.6" stroke="#1e293b" stroke-width="1"/>
+<text x="540" y="264.6" fill="#94a3b8" font-size="10.5" text-anchor="end">0.12</text>
+<line x1="548" y1="227.4" x2="948" y2="227.4" stroke="#1e293b" stroke-width="1"/>
+<text x="540" y="231.4" fill="#94a3b8" font-size="10.5" text-anchor="end">0.14</text>
+<line x1="548" y1="194.3" x2="948" y2="194.3" stroke="#1e293b" stroke-width="1"/>
+<text x="540" y="198.3" fill="#94a3b8" font-size="10.5" text-anchor="end">0.16</text>
+<line x1="548" y1="161.1" x2="948" y2="161.1" stroke="#1e293b" stroke-width="1"/>
+<text x="540" y="165.1" fill="#94a3b8" font-size="10.5" text-anchor="end">0.18</text>
+<line x1="548" y1="128.0" x2="948" y2="128.0" stroke="#1e293b" stroke-width="1"/>
+<text x="540" y="132.0" fill="#94a3b8" font-size="10.5" text-anchor="end">0.20</text>
+<line x1="548.0" y1="128" x2="548.0" y2="360" stroke="#1e293b" stroke-width="1"/>
+<text x="548.0" y="376" fill="#94a3b8" font-size="10.5" text-anchor="middle">0k</text>
+<line x1="648.0" y1="128" x2="648.0" y2="360" stroke="#1e293b" stroke-width="1"/>
+<text x="648.0" y="376" fill="#94a3b8" font-size="10.5" text-anchor="middle">20k</text>
+<line x1="748.0" y1="128" x2="748.0" y2="360" stroke="#1e293b" stroke-width="1"/>
+<text x="748.0" y="376" fill="#94a3b8" font-size="10.5" text-anchor="middle">40k</text>
+<line x1="848.0" y1="128" x2="848.0" y2="360" stroke="#1e293b" stroke-width="1"/>
+<text x="848.0" y="376" fill="#94a3b8" font-size="10.5" text-anchor="middle">60k</text>
+<line x1="948.0" y1="128" x2="948.0" y2="360" stroke="#1e293b" stroke-width="1"/>
+<text x="948.0" y="376" fill="#94a3b8" font-size="10.5" text-anchor="middle">80k</text>
+<text x="748.0" y="394" fill="#94a3b8" font-size="11" text-anchor="middle">Gradient Update Steps</text>
+<polyline fill="none" stroke="#3b82f6" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="558.0,152.5 568.0,284.8 578.0,293.7 588.0,291.3 598.0,303.3 608.0,304.8 618.0,307.3 628.0,306.6 638.0,317.0 648.0,321.0 658.0,308.7 668.0,325.7 678.0,316.5 688.0,321.9 698.0,321.0 708.0,315.0 718.0,316.5 728.0,321.2 738.0,318.7 748.0,321.7 758.0,312.2 768.0,308.1 778.0,298.8 788.0,299.2 798.0,295.8 808.0,297.2 818.0,279.2 828.0,279.9 838.0,266.6 848.0,277.5"/>
+<polyline fill="none" stroke="#06b6d4" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="558.0,133.8 568.0,273.0 578.0,277.6 588.0,272.6 598.0,279.6 608.0,283.0 618.0,280.7 628.0,276.7 638.0,283.7 648.0,276.7 658.0,286.9 668.0,266.9 678.0,277.9 688.0,287.9 698.0,279.4 708.0,276.4 718.0,274.8 728.0,271.0 738.0,276.5 748.0,275.8 758.0,268.9 768.0,265.8 778.0,279.3 788.0,284.5 798.0,276.7 808.0,279.7 818.0,261.6 828.0,272.9 838.0,253.8 848.0,268.2"/>
+<polyline fill="none" stroke="#8b5cf6" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="560.5,158.6 573.0,272.0 585.5,287.0 598.0,287.9 610.5,286.6 623.0,298.1 635.5,302.0 648.0,297.1 660.5,307.4 673.0,311.3 685.5,307.2 698.0,320.3 710.5,319.5 723.0,312.1 735.5,318.5 748.0,331.4 760.5,324.1 773.0,310.9 785.5,311.6 798.0,307.4 810.5,309.4 823.0,318.2 835.5,323.8 848.0,316.5 860.5,301.5 873.0,298.0 885.5,298.4 898.0,278.6 910.5,273.5 923.0,284.5 935.5,277.0 948.0,283.3"/>
+<polyline fill="none" stroke="#10b981" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="558.0,129.2 568.0,267.1 578.0,263.9 588.0,266.3 598.0,283.3 608.0,261.7 618.0,241.8 628.0,261.8 638.0,258.7 648.0,254.1 658.0,261.3 668.0,260.5 678.0,254.5 688.0,263.9 698.0,249.9 708.0,265.7 718.0,258.9 728.0,255.3 738.0,269.1 748.0,282.0 758.0,261.8 768.0,256.2 778.0,254.5 788.0,262.7 798.0,272.3 808.0,254.5 818.0,258.0 828.0,246.1 838.0,255.7 848.0,274.5"/>
+</svg>

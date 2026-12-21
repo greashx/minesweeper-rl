@@ -8,8 +8,8 @@
   --win95-black: #000000;
   --win95-navy: #000080;
   --win95-navy-light: #1084d0;
-  --led-bg: #140000;
-  --led-red: #ff1e1e;
+  --led-bg: #000000;
+  --led-red: #ff0000;
   --tile-size: 32px;
 }
 
@@ -24,8 +24,9 @@ body {
   min-height: 100%;
   background-color: var(--win95-desktop);
   color: var(--win95-black);
-  font-family: "Tahoma", "MS Sans Serif", "Segoe UI", sans-serif;
-  font-size: 13px;
+  font-family: "MS Sans Serif", "Tahoma", "Segoe UI", sans-serif;
+  font-size: 12px;
+  -webkit-font-smoothing: none;
 }
 
 .desktop {
@@ -36,13 +37,17 @@ body {
   align-items: flex-start;
 }
 
+/* Outer Classic Win95 Double-Bevel Window */
 .win95-window {
   background-color: var(--win95-silver);
-  border-top: 2px solid var(--win95-light);
-  border-left: 2px solid var(--win95-light);
-  border-right: 2px solid var(--win95-dark);
-  border-bottom: 2px solid var(--win95-dark);
-  box-shadow: 2px 2px 0 var(--win95-black);
+  border-top: 2px solid var(--win95-highlight);
+  border-left: 2px solid var(--win95-highlight);
+  border-right: 2px solid var(--win95-black);
+  border-bottom: 2px solid var(--win95-black);
+  box-shadow:
+    inset 1px 1px 0 var(--win95-light),
+    inset -1px -1px 0 var(--win95-shadow),
+    2px 2px 0 rgba(0, 0, 0, 0.45);
   padding: 3px;
   max-width: 100%;
   width: fit-content;
@@ -57,17 +62,20 @@ body {
 }
 
 .bevel-sunken {
-  border-top: 2px solid var(--win95-shadow);
-  border-left: 2px solid var(--win95-shadow);
-  border-right: 2px solid var(--win95-light);
-  border-bottom: 2px solid var(--win95-light);
+  border-top: 1px solid var(--win95-shadow);
+  border-left: 1px solid var(--win95-shadow);
+  border-right: 1px solid var(--win95-light);
+  border-bottom: 1px solid var(--win95-light);
+  box-shadow:
+    inset 1px 1px 0 var(--win95-dark),
+    inset -1px -1px 0 var(--win95-highlight);
 }
 
 /* Title Bar */
 .title-bar {
   background: linear-gradient(90deg, var(--win95-navy), var(--win95-navy-light));
   color: var(--win95-light);
-  padding: 4px 8px;
+  padding: 3px 4px 3px 5px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -79,43 +87,93 @@ body {
 .title-bar-left {
   display: flex;
   align-items: center;
+  gap: 5px;
+}
+
+.title-icon-svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+  flex-shrink: 0;
+  background: var(--win95-silver);
+  border: 1px solid var(--win95-highlight);
+}
+
+.title-text {
+  font-size: 12px;
+  letter-spacing: 0.2px;
+}
+
+.title-bar-right {
+  display: flex;
+  align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 
 .title-bar-meta {
-  background: rgba(255, 255, 255, 0.18);
-  padding: 1px 6px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  padding: 0 5px;
   font-size: 11px;
+  line-height: 15px;
   font-family: "Consolas", "Courier New", monospace;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title-caption-btns {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.caption-btn {
+  width: 16px;
+  height: 14px;
+  background: var(--win95-silver);
+  color: var(--win95-black);
+  border-top: 1px solid var(--win95-light);
+  border-left: 1px solid var(--win95-light);
+  border-right: 1px solid var(--win95-black);
+  border-bottom: 1px solid var(--win95-black);
+  box-shadow: inset -1px -1px 0 var(--win95-shadow);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 11px;
+  text-align: center;
+  display: inline-block;
 }
 
 /* Toolbar */
 .toolbar {
-  margin-top: 4px;
-  padding: 6px 8px;
+  margin-top: 3px;
+  padding: 5px 6px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .toolbar-group {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .toolbar-divider {
   width: 2px;
-  height: 24px;
+  height: 22px;
   border-left: 1px solid var(--win95-shadow);
   border-right: 1px solid var(--win95-light);
 }
 
 .field-label {
   font-weight: 700;
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .win95-input {
@@ -125,26 +183,28 @@ body {
   border-left: 2px solid var(--win95-shadow);
   border-right: 2px solid var(--win95-light);
   border-bottom: 2px solid var(--win95-light);
-  padding: 2px 6px;
+  box-shadow: inset 1px 1px 0 var(--win95-dark);
+  padding: 1px 5px;
   font-family: inherit;
   font-size: 12px;
-  height: 26px;
+  height: 24px;
 }
 
 .seed-input {
-  width: 78px;
+  width: 72px;
 }
 
 .speed-control {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 0 4px;
+  padding: 0 3px;
 }
 
 .speed-control input[type="range"] {
-  width: 78px;
+  width: 72px;
   accent-color: var(--win95-navy);
+  cursor: pointer;
 }
 
 .win95-btn {
@@ -152,15 +212,16 @@ body {
   color: var(--win95-black);
   border-top: 2px solid var(--win95-light);
   border-left: 2px solid var(--win95-light);
-  border-right: 2px solid var(--win95-dark);
-  border-bottom: 2px solid var(--win95-dark);
-  padding: 3px 9px;
+  border-right: 2px solid var(--win95-black);
+  border-bottom: 2px solid var(--win95-black);
+  box-shadow: inset -1px -1px 0 var(--win95-shadow);
+  padding: 2px 8px;
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   cursor: pointer;
   user-select: none;
-  height: 26px;
+  height: 24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -168,29 +229,32 @@ body {
 }
 
 .win95-btn:hover:not(:disabled) {
-  background-color: #cacaca;
+  background-color: #c9c9c9;
 }
 
 .win95-btn:active:not(:disabled),
 .win95-btn.toggle-btn.active {
-  border-top: 2px solid var(--win95-dark);
-  border-left: 2px solid var(--win95-dark);
+  border-top: 2px solid var(--win95-black);
+  border-left: 2px solid var(--win95-black);
   border-right: 2px solid var(--win95-light);
   border-bottom: 2px solid var(--win95-light);
-  background-color: #b4b4b4;
+  box-shadow: inset 1px 1px 0 var(--win95-shadow);
+  background-color: #b8b8b8;
+  padding: 3px 7px 1px 9px;
 }
 
 .win95-btn.toggle-btn.active {
-  box-shadow: inset 0 0 0 1px var(--win95-navy);
+  outline: 1px dotted var(--win95-navy);
+  outline-offset: -4px;
 }
 
 .win95-btn.btn-accent {
-  color: #700000;
+  color: #800000;
 }
 
 .win95-btn.btn-icon {
-  padding: 2px 6px;
-  min-width: 26px;
+  padding: 2px 5px;
+  min-width: 24px;
 }
 
 .win95-btn:disabled {
@@ -201,10 +265,10 @@ body {
 
 .status-banner {
   margin-top: 4px;
-  padding: 5px 8px;
-  background-color: #ffffcc;
+  padding: 4px 8px;
+  background-color: #ffffe1;
   border: 1px solid var(--win95-dark);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
 }
 
@@ -219,59 +283,100 @@ body {
 
 /* Main Workspace */
 .workspace {
-  margin-top: 6px;
+  margin-top: 5px;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  gap: 8px;
+  gap: 6px;
 }
 
-.board-shell {
-  padding: 8px;
+/* Authentic winmine.exe Playfield Housing */
+.winmine-frame {
+  background-color: var(--win95-silver);
+  border-top: 3px solid var(--win95-light);
+  border-left: 3px solid var(--win95-light);
+  border-right: 3px solid var(--win95-shadow);
+  border-bottom: 3px solid var(--win95-shadow);
+  padding: 6px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  max-width: calc(100vw - 56px);
+  gap: 6px;
+  max-width: calc(100vw - 44px);
+}
+
+.winmine-sunken {
+  background-color: var(--win95-silver);
+  border-top: 2px solid var(--win95-shadow);
+  border-left: 2px solid var(--win95-shadow);
+  border-right: 2px solid var(--win95-light);
+  border-bottom: 2px solid var(--win95-light);
+}
+
+.winmine-sunken-deep {
+  background-color: var(--win95-silver);
+  border-top: 3px solid var(--win95-shadow);
+  border-left: 3px solid var(--win95-shadow);
+  border-right: 3px solid var(--win95-light);
+  border-bottom: 3px solid var(--win95-light);
 }
 
 .led-header {
-  background-color: var(--win95-silver);
-  padding: 6px 8px;
+  padding: 4px 6px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
 
+/* Authentic 7-Segment LED Counter Box */
 .led-counter {
   background-color: var(--led-bg);
-  color: var(--led-red);
-  font-family: "Consolas", "Lucida Console", "Courier New", monospace;
-  font-weight: 700;
-  font-size: 24px;
-  line-height: 1;
-  letter-spacing: 2px;
-  padding: 4px 7px;
-  min-width: 62px;
-  text-align: right;
-  border-top: 1px solid var(--win95-dark);
-  border-left: 1px solid var(--win95-dark);
+  border-top: 1px solid var(--win95-shadow);
+  border-left: 1px solid var(--win95-shadow);
   border-right: 1px solid var(--win95-light);
   border-bottom: 1px solid var(--win95-light);
-  text-shadow: 0 0 6px rgba(255, 30, 30, 0.55);
+  padding: 2px 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 27px;
   user-select: none;
 }
 
+.led-digit {
+  width: 13px;
+  height: 21px;
+  display: block;
+}
+
+/* Classic Win95 Smiley Reset Button */
 .smiley-btn {
-  width: 36px;
-  height: 36px;
-  font-size: 20px;
-  padding: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0 !important;
+  border-top: 2px solid var(--win95-light);
+  border-left: 2px solid var(--win95-light);
+  border-right: 2px solid var(--win95-shadow);
+  border-bottom: 2px solid var(--win95-shadow);
+  box-shadow: 0 0 0 1px var(--win95-shadow);
+}
+
+.smiley-btn:active:not(:disabled) {
+  border-top: 2px solid var(--win95-shadow);
+  border-left: 2px solid var(--win95-shadow);
+  border-right: 2px solid var(--win95-light);
+  border-bottom: 2px solid var(--win95-light);
+  box-shadow: 0 0 0 1px var(--win95-shadow);
+  padding: 1px 0 0 1px !important;
+}
+
+.smiley-svg {
+  width: 22px;
+  height: 22px;
+  display: block;
 }
 
 .board-viewport {
-  background-color: var(--win95-shadow);
-  padding: 2px;
   overflow: auto;
   max-width: 100%;
   max-height: 75vh;
@@ -282,18 +387,11 @@ body {
   grid-template-columns: repeat(9, var(--tile-size));
   gap: 0;
   width: fit-content;
+  background-color: var(--win95-silver);
   user-select: none;
 }
 
-.board-legend {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 11px;
-  color: var(--win95-dark);
-}
-
-/* Tiles */
+/* Classic winmine.exe Tiles */
 .tile {
   position: relative;
   width: var(--tile-size);
@@ -301,8 +399,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-weight: 700;
-  font-size: calc(var(--tile-size) * 0.56);
+  font-family: "Arial Black", "Segoe UI Black", "Tahoma", sans-serif;
+  font-weight: 900;
+  font-size: calc(var(--tile-size) * 0.62);
   line-height: 1;
   padding: 0;
   margin: 0;
@@ -317,63 +416,88 @@ body {
   border-bottom: 3px solid var(--win95-shadow);
 }
 
-.tile-hidden:hover {
-  filter: brightness(1.04);
+.board-grid.compact-tiles .tile-hidden {
+  border-width: 2px;
 }
 
-.tile-revealed {
-  background-color: #c6c6c6;
+.tile-hidden:hover {
+  background-color: #c8c8c8;
+}
+
+.tile-hidden.tile-pressing {
   border-top: 1px solid var(--win95-shadow);
   border-left: 1px solid var(--win95-shadow);
-  border-right: 1px solid #b5b5b5;
-  border-bottom: 1px solid #b5b5b5;
+  border-right: none;
+  border-bottom: none;
+  background-color: var(--win95-silver);
+}
+
+/* Revealed tiles have ONLY 1px top/left #808080 gridlines, matching winmine.exe */
+.tile-revealed {
+  background-color: var(--win95-silver);
+  border-top: 1px solid var(--win95-shadow);
+  border-left: 1px solid var(--win95-shadow);
+  border-right: none;
+  border-bottom: none;
   cursor: default;
 }
 
 .tile-exploded {
-  background-color: #ff2b2b;
-  border: 1px solid var(--win95-dark);
+  background-color: #ff0000;
+  border-top: 1px solid var(--win95-shadow);
+  border-left: 1px solid var(--win95-shadow);
+  border-right: none;
+  border-bottom: none;
+  cursor: default;
 }
 
-.tile-heatmap {
-  background-image: linear-gradient(var(--heat-color), var(--heat-color));
-}
-
-.tile-xray-mine::after {
-  content: "•";
+/* Keep heat tint inside tile face so 3px Win95 bevels stay razor-sharp */
+.tile-heatmap::before {
+  content: "";
   position: absolute;
-  bottom: 1px;
-  right: 3px;
-  font-size: 13px;
-  color: rgba(140, 0, 0, 0.85);
+  inset: 0;
+  background-color: var(--heat-color);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.pixel-sprite {
+  display: block;
+}
+
+.tile-mine-svg,
+.tile-flag-svg {
+  width: calc(var(--tile-size) * 0.72);
+  height: calc(var(--tile-size) * 0.72);
+}
+
+.tile-flag,
+.tile-mine-icon,
+.tile-xray-icon {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   pointer-events: none;
 }
 
 .tile-xray-icon {
-  font-size: calc(var(--tile-size) * 0.52);
-  opacity: 0.72;
-  pointer-events: none;
-}
-
-.tile-flag {
-  font-size: calc(var(--tile-size) * 0.54);
-  z-index: 2;
-  pointer-events: none;
-}
-
-.tile-mine-icon {
-  font-size: calc(var(--tile-size) * 0.56);
-  pointer-events: none;
+  opacity: 0.42;
 }
 
 .tile-last {
-  box-shadow: inset 0 0 0 2px #0055ff;
+  box-shadow: inset 0 0 0 2px #0044cc;
+}
+
+.tile-exploded.tile-last {
+  box-shadow: none;
 }
 
 .tile-fatal {
-  outline: 3px solid #ff0000;
-  outline-offset: -3px;
-  box-shadow: 0 0 0 2px #ffff00 inset;
+  outline: 2px solid #ff0000;
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px #ffff00;
   animation: fatalPulse 1.1s infinite ease-in-out;
   z-index: 3;
 }
@@ -389,15 +513,17 @@ body {
 
 .top-badge {
   position: absolute;
-  top: 1px;
-  left: 1px;
-  padding: 0 3px;
+  top: 0;
+  left: 0;
+  padding: 0 2px;
+  font-family: "Tahoma", sans-serif;
   font-size: 9px;
-  line-height: 12px;
+  line-height: 11px;
   font-weight: 700;
   color: #ffffff;
-  background-color: rgba(0, 0, 128, 0.88);
-  border: 1px solid #ffffff;
+  background-color: rgba(0, 0, 128, 0.9);
+  border-right: 1px solid #ffffff;
+  border-bottom: 1px solid #ffffff;
   pointer-events: none;
   z-index: 4;
 }
@@ -424,28 +550,42 @@ body {
 .clue-7 { color: #000000; }
 .clue-8 { color: #808080; }
 
-/* Diagnostic HUD */
+/* Diagnostic HUD with Win95 Etched GroupBoxes */
 .hud-panel {
-  width: 300px;
-  padding: 8px;
+  width: 316px;
+  padding: 6px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
+}
+
+.win95-groupbox {
+  margin: 0;
+  padding: 6px;
+  min-width: 0;
+  min-inline-size: 0;
+  width: 100%;
+  border: 1px solid var(--win95-shadow);
+  box-shadow:
+    inset 1px 1px 0 var(--win95-light),
+    1px 1px 0 var(--win95-light);
 }
 
 .hud-title {
   font-weight: 700;
-  font-size: 12px;
-  margin-bottom: 4px;
-  color: var(--win95-navy);
+  font-size: 11px;
+  padding: 0 4px;
+  color: var(--win95-black);
 }
 
 .hud-grid {
-  background: #dcdcdc;
+  background: #d4d0c8;
   padding: 6px 8px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
+  min-width: 0;
 }
 
 .hud-row {
@@ -453,16 +593,23 @@ body {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .hud-key {
   color: var(--win95-dark);
-  font-size: 12px;
+  font-size: 11px;
+  flex-shrink: 0;
 }
 
 .hud-val {
   font-weight: 700;
-  font-size: 12px;
+  font-size: 11px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
 }
 
 .mono-readout {
@@ -470,8 +617,8 @@ body {
 }
 
 .status-pill {
-  padding: 1px 6px;
-  font-size: 11px;
+  padding: 1px 5px;
+  font-size: 10px;
   border: 1px solid var(--win95-dark);
 }
 
@@ -491,28 +638,33 @@ body {
 }
 
 .progress-track {
-  height: 14px;
-  background: var(--win95-light);
-  padding: 1px;
+  height: 15px;
+  background: var(--win95-silver);
+  padding: 2px;
   margin-top: 2px;
 }
 
 .progress-fill {
   height: 100%;
-  background: var(--win95-navy);
+  background: repeating-linear-gradient(
+    90deg,
+    var(--win95-navy) 0px,
+    var(--win95-navy) 7px,
+    var(--win95-silver) 7px,
+    var(--win95-silver) 9px
+  );
   transition: width 120ms ease-out;
 }
 
 .fatal-callout {
   background: #fff0f0;
-  border-color: #a80000;
   padding: 6px 8px;
-  color: #700000;
+  color: #800000;
 }
 
 .fatal-title {
   font-weight: 700;
-  font-size: 12px;
+  font-size: 11px;
   margin-bottom: 3px;
 }
 
@@ -528,18 +680,19 @@ body {
 .top-k-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .top-k-table th,
 .top-k-table td {
-  padding: 4px 6px;
+  padding: 3px 6px;
   text-align: left;
   border-bottom: 1px solid #e0e0e0;
 }
 
 .top-k-table th {
-  background: #e8e8e8;
+  background: var(--win95-silver);
+  border-bottom: 1px solid var(--win95-shadow);
   font-weight: 700;
 }
 
@@ -549,7 +702,7 @@ body {
 }
 
 .shortcuts-box {
-  background: #dcdcdc;
+  background: #d4d0c8;
   padding: 6px 8px;
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -558,12 +711,41 @@ body {
 }
 
 kbd {
-  background: var(--win95-light);
-  border: 1px solid var(--win95-dark);
-  box-shadow: 1px 1px 0 var(--win95-shadow);
+  background: var(--win95-silver);
+  border-top: 1px solid var(--win95-light);
+  border-left: 1px solid var(--win95-light);
+  border-right: 1px solid var(--win95-black);
+  border-bottom: 1px solid var(--win95-black);
   padding: 0 4px;
   font-family: "Consolas", "Courier New", monospace;
   font-size: 10px;
+}
+
+/* Classic Win95 Bottom Status Bar */
+.win95-statusbar {
+  margin-top: 5px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+}
+
+.statusbar-pane {
+  flex: 1;
+  padding: 2px 6px;
+  background: var(--win95-silver);
+  border-top: 1px solid var(--win95-shadow);
+  border-left: 1px solid var(--win95-shadow);
+  border-right: 1px solid var(--win95-light);
+  border-bottom: 1px solid var(--win95-light);
+  color: var(--win95-dark);
+}
+
+.statusbar-flags {
+  flex: 0 0 auto;
+  min-width: 78px;
+  text-align: right;
+  font-family: "Consolas", "Courier New", monospace;
 }
 
 /* Hover Tooltip */
@@ -575,7 +757,7 @@ kbd {
   color: #000000;
   border: 1px solid #000000;
   box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.35);
-  padding: 4px 7px;
+  padding: 3px 6px;
   font-family: "Consolas", "Courier New", monospace;
   font-size: 11px;
   white-space: nowrap;

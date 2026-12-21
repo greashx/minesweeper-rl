@@ -7,6 +7,133 @@ const PRESETS = {
   "16x30": { rows: 16, cols: 30, mines: 99 },
 };
 
+const SPRITES = {
+  mine: `<svg class="pixel-sprite tile-mine-svg" viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges">
+    <rect x="7" y="1" width="2" height="14" fill="#000"/>
+    <rect x="1" y="7" width="14" height="2" fill="#000"/>
+    <rect x="3" y="3" width="2" height="2" fill="#000"/>
+    <rect x="11" y="3" width="2" height="2" fill="#000"/>
+    <rect x="3" y="11" width="2" height="2" fill="#000"/>
+    <rect x="11" y="11" width="2" height="2" fill="#000"/>
+    <rect x="4" y="4" width="8" height="8" fill="#000"/>
+    <rect x="5" y="3" width="6" height="10" fill="#000"/>
+    <rect x="3" y="5" width="10" height="6" fill="#000"/>
+    <rect x="5" y="5" width="2" height="2" fill="#fff"/>
+  </svg>`,
+  wrongFlag: `<svg class="pixel-sprite tile-mine-svg" viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges">
+    <rect x="7" y="1" width="2" height="14" fill="#000"/>
+    <rect x="1" y="7" width="14" height="2" fill="#000"/>
+    <rect x="4" y="4" width="8" height="8" fill="#000"/>
+    <rect x="5" y="3" width="6" height="10" fill="#000"/>
+    <rect x="3" y="5" width="10" height="6" fill="#000"/>
+    <rect x="5" y="5" width="2" height="2" fill="#fff"/>
+    <path d="M2 2h2v2h2v2h4V4h2V2h2v2h-2v2h-2v4h2v2h2v2h-2v-2h-2v-2H6v2H4v2H2v-2h2v-2h2V6H4V4H2V2z" fill="#ff0000"/>
+  </svg>`,
+  flag: `<svg class="pixel-sprite tile-flag-svg" viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges">
+    <rect x="6" y="2" width="2" height="1" fill="#ff0000"/>
+    <rect x="4" y="3" width="4" height="1" fill="#ff0000"/>
+    <rect x="3" y="4" width="5" height="2" fill="#ff0000"/>
+    <rect x="5" y="6" width="3" height="1" fill="#ff0000"/>
+    <rect x="7" y="7" width="1" height="3" fill="#000"/>
+    <rect x="5" y="10" width="6" height="2" fill="#000"/>
+    <rect x="3" y="12" width="10" height="2" fill="#000"/>
+  </svg>`,
+  smileyHappy: `<svg class="pixel-sprite smiley-svg" viewBox="0 0 24 24" aria-hidden="true" shape-rendering="crispEdges">
+    <rect x="8" y="3" width="8" height="18" fill="#000"/>
+    <rect x="6" y="4" width="12" height="16" fill="#000"/>
+    <rect x="4" y="6" width="16" height="12" fill="#000"/>
+    <rect x="3" y="8" width="18" height="8" fill="#000"/>
+    <rect x="8" y="4" width="8" height="16" fill="#ffff00"/>
+    <rect x="6" y="5" width="12" height="14" fill="#ffff00"/>
+    <rect x="5" y="6" width="14" height="12" fill="#ffff00"/>
+    <rect x="4" y="8" width="16" height="8" fill="#ffff00"/>
+    <rect x="8" y="8" width="2" height="2" fill="#000"/>
+    <rect x="14" y="8" width="2" height="2" fill="#000"/>
+    <rect x="7" y="13" width="2" height="2" fill="#000"/>
+    <rect x="15" y="13" width="2" height="2" fill="#000"/>
+    <rect x="9" y="15" width="6" height="1" fill="#000"/>
+  </svg>`,
+  smileyTense: `<svg class="pixel-sprite smiley-svg" viewBox="0 0 24 24" aria-hidden="true" shape-rendering="crispEdges">
+    <rect x="8" y="3" width="8" height="18" fill="#000"/>
+    <rect x="6" y="4" width="12" height="16" fill="#000"/>
+    <rect x="4" y="6" width="16" height="12" fill="#000"/>
+    <rect x="3" y="8" width="18" height="8" fill="#000"/>
+    <rect x="8" y="4" width="8" height="16" fill="#ffff00"/>
+    <rect x="6" y="5" width="12" height="14" fill="#ffff00"/>
+    <rect x="5" y="6" width="14" height="12" fill="#ffff00"/>
+    <rect x="4" y="8" width="16" height="8" fill="#ffff00"/>
+    <rect x="8" y="8" width="2" height="2" fill="#000"/>
+    <rect x="14" y="8" width="2" height="2" fill="#000"/>
+    <rect x="10" y="13" width="4" height="4" fill="#000"/>
+    <rect x="11" y="14" width="2" height="2" fill="#ffff00"/>
+  </svg>`,
+  smileyCool: `<svg class="pixel-sprite smiley-svg" viewBox="0 0 24 24" aria-hidden="true" shape-rendering="crispEdges">
+    <rect x="8" y="3" width="8" height="18" fill="#000"/>
+    <rect x="6" y="4" width="12" height="16" fill="#000"/>
+    <rect x="4" y="6" width="16" height="12" fill="#000"/>
+    <rect x="3" y="8" width="18" height="8" fill="#000"/>
+    <rect x="8" y="4" width="8" height="16" fill="#ffff00"/>
+    <rect x="6" y="5" width="12" height="14" fill="#ffff00"/>
+    <rect x="5" y="6" width="14" height="12" fill="#ffff00"/>
+    <rect x="4" y="8" width="16" height="8" fill="#ffff00"/>
+    <rect x="5" y="8" width="14" height="1" fill="#000"/>
+    <rect x="6" y="9" width="5" height="3" fill="#000"/>
+    <rect x="13" y="9" width="5" height="3" fill="#000"/>
+    <rect x="7" y="9" width="1" height="1" fill="#fff"/>
+    <rect x="14" y="9" width="1" height="1" fill="#fff"/>
+    <rect x="8" y="14" width="1" height="1" fill="#000"/>
+    <rect x="15" y="14" width="1" height="1" fill="#000"/>
+    <rect x="9" y="15" width="6" height="1" fill="#000"/>
+  </svg>`,
+  smileyDead: `<svg class="pixel-sprite smiley-svg" viewBox="0 0 24 24" aria-hidden="true" shape-rendering="crispEdges">
+    <rect x="8" y="3" width="8" height="18" fill="#000"/>
+    <rect x="6" y="4" width="12" height="16" fill="#000"/>
+    <rect x="4" y="6" width="16" height="12" fill="#000"/>
+    <rect x="3" y="8" width="18" height="8" fill="#000"/>
+    <rect x="8" y="4" width="8" height="16" fill="#ffff00"/>
+    <rect x="6" y="5" width="12" height="14" fill="#ffff00"/>
+    <rect x="5" y="6" width="14" height="12" fill="#ffff00"/>
+    <rect x="4" y="8" width="16" height="8" fill="#ffff00"/>
+    <rect x="7" y="8" width="1" height="1" fill="#000"/>
+    <rect x="9" y="8" width="1" height="1" fill="#000"/>
+    <rect x="8" y="9" width="1" height="1" fill="#000"/>
+    <rect x="7" y="10" width="1" height="1" fill="#000"/>
+    <rect x="9" y="10" width="1" height="1" fill="#000"/>
+    <rect x="14" y="8" width="1" height="1" fill="#000"/>
+    <rect x="16" y="8" width="1" height="1" fill="#000"/>
+    <rect x="15" y="9" width="1" height="1" fill="#000"/>
+    <rect x="14" y="10" width="1" height="1" fill="#000"/>
+    <rect x="16" y="10" width="1" height="1" fill="#000"/>
+    <rect x="9" y="14" width="6" height="1" fill="#000"/>
+    <rect x="8" y="15" width="1" height="1" fill="#000"/>
+    <rect x="15" y="15" width="1" height="1" fill="#000"/>
+  </svg>`,
+};
+
+const LED_SEGMENTS = {
+  "0": [1, 1, 1, 1, 1, 1, 0],
+  "1": [0, 1, 1, 0, 0, 0, 0],
+  "2": [1, 1, 0, 1, 1, 0, 1],
+  "3": [1, 1, 1, 1, 0, 0, 1],
+  "4": [0, 1, 1, 0, 0, 1, 1],
+  "5": [1, 0, 1, 1, 0, 1, 1],
+  "6": [1, 0, 1, 1, 1, 1, 1],
+  "7": [1, 1, 1, 0, 0, 0, 0],
+  "8": [1, 1, 1, 1, 1, 1, 1],
+  "9": [1, 1, 1, 1, 0, 1, 1],
+  "-": [0, 0, 0, 0, 0, 0, 1],
+};
+
+const LED_POLYGONS = [
+  "2,1 11,1 9,3 4,3",      // a (top)
+  "11,2 12,3 12,10 11,11 10,10 10,3", // b (top-right)
+  "11,12 12,13 12,20 11,21 10,20 10,13", // c (bottom-right)
+  "4,20 9,20 11,22 2,22",   // d (bottom)
+  "2,12 3,13 3,20 2,21 1,20 1,13", // e (bottom-left)
+  "2,2 3,3 3,10 2,11 1,10 1,3", // f (top-left)
+  "3,10.5 10,10.5 11,11.5 10,12.5 3,12.5 2,11.5", // g (middle)
+];
+
 const appState = {
   game: null,
   flags: new Set(),
@@ -69,6 +196,34 @@ function formatLed(value) {
     return "-" + String(Math.abs(clamped)).padStart(2, "0");
   }
   return String(clamped).padStart(3, "0");
+}
+
+function renderLedCounter(container, value) {
+  const text = formatLed(value);
+  container.setAttribute("aria-label", text);
+  const digitsHtml = Array.from(text)
+    .map((ch) => {
+      const mask = LED_SEGMENTS[ch] || LED_SEGMENTS["0"];
+      const polys = LED_POLYGONS.map(
+        (pts, idx) =>
+          `<polygon points="${pts}" fill="${mask[idx] ? "#ff0000" : "#440000"}"/>`
+      ).join("");
+      return `<svg class="led-digit" viewBox="0 0 13 23" aria-hidden="true">${polys}</svg>`;
+    })
+    .join("");
+  container.innerHTML = digitsHtml;
+}
+
+function setSmiley(mood) {
+  const key =
+    mood === "won"
+      ? "smileyCool"
+      : mood === "lost"
+        ? "smileyDead"
+        : mood === "tense"
+          ? "smileyTense"
+          : "smileyHappy";
+  dom.smileyBtn.innerHTML = SPRITES[key];
 }
 
 function setBanner(message, isError = false) {
@@ -202,7 +357,7 @@ function heatmapColorForScore(q, bounds) {
   const clamped = Math.max(0, Math.min(1, t));
   // Red (0 deg) -> Yellow (60 deg) -> Green (120 deg)
   const hue = Math.round(clamped * 120);
-  return `hsla(${hue}, 88%, 50%, 0.48)`;
+  return `hsla(${hue}, 88%, 48%, 0.42)`;
 }
 
 function updateTileSizeVar(cols) {
@@ -213,6 +368,7 @@ function updateTileSizeVar(cols) {
     size = 26;
   }
   dom.boardGrid.style.setProperty("--tile-size", `${size}px`);
+  dom.boardGrid.classList.toggle("compact-tiles", size <= 24);
   dom.boardGrid.style.gridTemplateColumns = `repeat(${cols}, var(--tile-size))`;
 }
 
@@ -269,35 +425,37 @@ function renderBoard(game) {
           }
         }
 
-        // Loss reveal: show exploded mine and all remaining mines
+        // Loss reveal: show exploded mine, remaining mines, and wrong flags
         if (isLost && isLast && isMine) {
           tile.classList.remove("tile-hidden");
           tile.classList.add("tile-exploded");
           const icon = document.createElement("span");
           icon.className = "tile-mine-icon";
-          icon.textContent = "💥";
+          icon.innerHTML = SPRITES.mine;
           tile.appendChild(icon);
         } else if (isLost && isMine && !isFlagged) {
           tile.classList.remove("tile-hidden");
           tile.classList.add("tile-revealed");
           const icon = document.createElement("span");
           icon.className = "tile-mine-icon";
-          icon.textContent = "💣";
+          icon.innerHTML = SPRITES.mine;
           tile.appendChild(icon);
         } else if (isLost && !isMine && isFlagged) {
+          tile.classList.remove("tile-hidden");
+          tile.classList.add("tile-revealed");
           const icon = document.createElement("span");
           icon.className = "tile-flag";
-          icon.textContent = "❌";
+          icon.innerHTML = SPRITES.wrongFlag;
           tile.appendChild(icon);
         } else if (isFlagged || (isWon && isMine)) {
           const icon = document.createElement("span");
           icon.className = "tile-flag";
-          icon.textContent = "🚩";
+          icon.innerHTML = SPRITES.flag;
           tile.appendChild(icon);
         } else if (appState.overlays.xray && isMine) {
           const icon = document.createElement("span");
           icon.className = "tile-xray-icon";
-          icon.textContent = "💣";
+          icon.innerHTML = SPRITES.mine;
           tile.appendChild(icon);
         }
 
@@ -331,16 +489,16 @@ function renderBoard(game) {
 
 function renderHeaderAndHud(game) {
   const remainingMines = game.mines_total - appState.flags.size;
-  dom.ledMines.textContent = formatLed(remainingMines);
-  dom.ledSteps.textContent = formatLed(game.step);
+  renderLedCounter(dom.ledMines, remainingMines);
+  renderLedCounter(dom.ledSteps, game.step);
   dom.flagCountLabel.textContent = `Flags: ${appState.flags.size}`;
 
   if (game.status === "won") {
-    dom.smileyBtn.textContent = "😎";
+    setSmiley("won");
   } else if (game.status === "lost") {
-    dom.smileyBtn.textContent = "😵";
+    setSmiley("lost");
   } else {
-    dom.smileyBtn.textContent = "🙂";
+    setSmiley("happy");
   }
 
   dom.titleModelBadge.textContent = game.model;
@@ -672,18 +830,30 @@ function wireEvents() {
   });
 
   // Board mouse events
+  function clearPressingTiles() {
+    dom.boardGrid.querySelectorAll(".tile-pressing").forEach((el) => {
+      el.classList.remove("tile-pressing");
+    });
+  }
+
   dom.boardGrid.addEventListener("mousedown", (e) => {
     if (e.button === 0 && appState.game && appState.game.status === "playing") {
       const tile = e.target.closest(".tile-hidden");
       if (tile) {
-        dom.smileyBtn.textContent = "😮";
+        setSmiley("tense");
+        const r = Number(tile.dataset.row);
+        const c = Number(tile.dataset.col);
+        if (!appState.flags.has(keyOf(r, c))) {
+          tile.classList.add("tile-pressing");
+        }
       }
     }
   });
 
   window.addEventListener("mouseup", () => {
+    clearPressingTiles();
     if (appState.game && appState.game.status === "playing") {
-      dom.smileyBtn.textContent = "🙂";
+      setSmiley("happy");
     }
   });
 
@@ -723,6 +893,7 @@ function wireEvents() {
   });
 
   dom.boardGrid.addEventListener("mouseleave", () => {
+    clearPressingTiles();
     dom.tooltip.classList.add("hidden");
   });
 
